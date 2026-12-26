@@ -1,0 +1,22 @@
+venv/
+__pycache__/
+*.pyc
+.env
+.vscode/
+# Python
+*.pyo
+.pytest_cache/
+
+# Environment
+.env.*
+!.env.example
+
+# IDE
+.idea/
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

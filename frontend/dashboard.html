@@ -1,0 +1,799 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DocuMind AI | Intelligent Workspace</title>
+
+    <link rel="stylesheet" href="css/dashboard.css">
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+</head>
+
+<body>
+
+<div class="app">
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="sidebar">
+
+        <a href="#dashboard" class="brand" data-navigate="dashboard">
+            <span class="brand-icon">D</span>
+            <span>DocuMind<span class="brand-ai"> AI</span></span>
+        </a>
+
+        <div class="menu-label">WORKSPACE</div>
+
+        <nav class="navigation">
+
+            <a href="#dashboard" class="nav-link active" data-navigate="dashboard" data-nav-link>
+                <span>▦</span> Dashboard
+            </a>
+
+            <a href="#documents" class="nav-link" data-navigate="documents" data-nav-link>
+                <span>▤</span> My Documents
+            </a>
+
+            <a href="#upload" class="nav-link" data-navigate="upload" data-nav-link>
+                <span>↑</span> Upload Document
+            </a>
+
+        </nav>
+
+        <div class="menu-label second-label">AI WORKSPACE</div>
+
+        <nav class="navigation">
+
+            <a href="#summarizer" class="nav-link" data-navigate="summarizer" data-nav-link>
+                <span>✧</span> AI Summarizer
+            </a>
+
+            <a href="#semantic-search" class="nav-link" data-navigate="semantic-search" data-nav-link>
+                <span>⌕</span> Semantic Search
+            </a>
+
+            <a href="#processing" class="nav-link" data-navigate="processing" data-nav-link>
+                <span>⚙</span> Document Processing
+            </a>
+
+            <a href="#assistant" class="nav-link" data-navigate="assistant" data-nav-link>
+                <span>◈</span> AI Assistant
+            </a>
+
+        </nav>
+
+        <div class="sidebar-bottom">
+
+            <div class="upgrade-card">
+                <div class="upgrade-icon">✦</div>
+                <h3>Discover AI Power</h3>
+                <p>Make your documents smarter with AI.</p>
+                <span class="upgrade-tag">DocuMind AI</span>
+            </div>
+
+            <a href="#" class="nav-link" id="logoutBtn">
+                <span>↪</span> Logout
+            </a>
+
+        </div>
+
+    </aside>
+
+
+    <!-- MAIN CONTENT -->
+    <main class="main-content">
+
+        <!-- TOPBAR -->
+        <header class="topbar">
+
+            <button class="menu-toggle" id="menuToggle" aria-label="Toggle menu">
+                ☰
+            </button>
+
+            <div class="breadcrumb">
+                Workspace <span>/</span>
+                <strong id="currentViewLabel">Dashboard</strong>
+            </div>
+
+            <div class="topbar-right">
+                <span class="status-dot"></span>
+                <span class="online-text">Workspace</span>
+                <div class="avatar" id="userAvatar">U</div>
+            </div>
+
+        </header>
+
+
+        <div class="content">
+
+            <!-- ==================================
+                 1. MAIN DASHBOARD
+            =================================== -->
+
+            <section class="view-panel" id="dashboardView" data-view="dashboard">
+
+                <div class="welcome-section">
+                    <div>
+                        <p class="eyebrow">YOUR INTELLIGENT WORKSPACE</p>
+                        <h1>Welcome back, <span id="userName">User</span> 👋</h1>
+                        <p class="subtitle">
+                            Your documents. Your knowledge. One intelligent workspace.
+                        </p>
+                    </div>
+
+                    <button class="primary-button" data-navigate="upload">
+                        + Upload Document
+                    </button>
+                </div>
+
+
+                <!-- STATISTICS -->
+
+                <section class="stats-grid">
+
+                    <article class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-icon purple">▤</span>
+                            <span class="stat-caption">YOUR LIBRARY</span>
+                        </div>
+                        <h2 id="totalDocuments">0</h2>
+                        <p>Total Documents</p>
+                    </article>
+
+                    <article class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-icon blue">✓</span>
+                            <span class="stat-caption">COMPLETED</span>
+                        </div>
+                        <h2 id="processedDocuments">0</h2>
+                        <p>Processed Documents</p>
+                    </article>
+
+                    <article class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-icon orange">✧</span>
+                            <span class="stat-caption">AI INSIGHTS</span>
+                        </div>
+                        <h2 id="summaryCount">0</h2>
+                        <p>AI Summaries</p>
+                    </article>
+
+                    <article class="stat-card">
+                        <div class="stat-top">
+                            <span class="stat-icon green">↑</span>
+                            <span class="stat-caption">STORAGE</span>
+                        </div>
+                        <h2 id="storageUsed">0 MB</h2>
+                        <p>Storage Used</p>
+                    </article>
+
+                </section>
+
+
+                <!-- FOUR AI TOOLS -->
+
+                <section class="quick-actions" id="ai-tools">
+
+                    <div class="section-heading">
+                        <div>
+                            <p class="eyebrow">INTELLIGENT FEATURES</p>
+                            <h2>Explore AI Tools</h2>
+                            <p>Choose a tool to enter its dedicated workspace.</p>
+                        </div>
+                    </div>
+
+
+                    <div class="tools-grid">
+
+                        <button type="button" class="tool-card"
+                                data-navigate="summarizer">
+
+                            <div class="tool-icon purple">✧</div>
+                            <h3>AI Summarizer</h3>
+                            <p>Generate concise summaries from your documents.</p>
+                            <span class="tool-link">Open Summarizer →</span>
+
+                        </button>
+
+
+                        <button type="button" class="tool-card"
+                                data-navigate="semantic-search">
+
+                            <div class="tool-icon blue">⌕</div>
+                            <h3>Semantic Search</h3>
+                            <p>Find relevant information using natural language.</p>
+                            <span class="tool-link">Open Search →</span>
+
+                        </button>
+
+
+                        <button type="button" class="tool-card"
+                                data-navigate="processing">
+
+                            <div class="tool-icon orange">▤</div>
+                            <h3>Document Processing</h3>
+                            <p>Extract and analyze your document content.</p>
+                            <span class="tool-link">Open Processing →</span>
+
+                        </button>
+
+
+                        <button type="button" class="tool-card"
+                                data-navigate="assistant">
+
+                            <div class="tool-icon green">◈</div>
+                            <h3>AI Document Assistant</h3>
+                            <p>Ask questions and receive answers from your documents.</p>
+                            <span class="tool-link">Open Assistant →</span>
+
+                        </button>
+
+                    </div>
+
+                </section>
+
+            </section>
+
+
+            <!-- ==================================
+                 2. UPLOAD DOCUMENT WORKSPACE
+            =================================== -->
+
+            <section class="view-panel" id="uploadView" data-view="upload" hidden>
+
+                <div class="workspace-heading">
+
+                    <button class="back-button" data-navigate="dashboard">
+                        ← Back to Dashboard
+                    </button>
+
+                    <p class="eyebrow">DOCUMENT MANAGEMENT</p>
+                    <h1>Upload Documents</h1>
+                    <p class="subtitle">
+                        Upload files to make them available across your AI tools.
+                    </p>
+
+                </div>
+
+
+               
+<section class="upload-panel">
+
+    <div class="upload-heading">
+        <div>
+            <h2>Select Your Documents</h2>
+            <p>Upload documents to use across your AI workspace.</p>
+        </div>
+
+        <span class="upload-symbol">↑</span>
+    </div>
+
+    <label for="fileInput" class="drop-area" id="dropArea">
+
+        <div class="cloud-icon">↑</div>
+
+        <h3>Choose files to get started</h3>
+
+        <p>Click here to select documents from your computer.</p>
+
+        <span class="browse-button">Browse Files</span>
+
+        <small>PDF, DOCX, TXT, PNG, JPG, JPEG</small>
+
+    </label>
+
+    <input
+        type="file"
+        id="fileInput"
+        hidden
+        accept=".pdf,.docx,.txt,.png,.jpg,.jpeg"
+        multiple
+    >
+
+    <div class="upload-requirements">
+        <div class="upload-requirements-heading">
+            <span>ⓘ</span>
+            <strong>Upload Requirements</strong>
+        </div>
+
+        <div class="upload-requirements-details">
+            <div>
+                <span>Supported formats</span>
+                <strong>PDF, DOCX, TXT, PNG, JPG, JPEG</strong>
+            </div>
+
+            <div>
+                <span>Maximum file size</span>
+                <strong>20 MB per file</strong>
+            </div>
+        </div>
+
+        <p>
+            Files exceeding 20 MB or using unsupported formats
+            cannot be uploaded.
+        </p>
+    </div>
+
+    <p id="uploadMessage" class="upload-message" aria-live="polite"></p>
+
+</section>
+</section>
+            <!-- ==================================
+                 3. MY DOCUMENTS WORKSPACE
+            =================================== -->
+
+            <section class="view-panel" id="documentsView" data-view="documents" hidden>
+
+                <div class="workspace-heading">
+
+                    <button class="back-button" data-navigate="dashboard">
+                        ← Back to Dashboard
+                    </button>
+
+                    <p class="eyebrow">YOUR LIBRARY</p>
+                    <h1>My Documents</h1>
+                    <p class="subtitle">
+                        Manage and access your uploaded documents.
+                    </p>
+
+                </div>
+
+
+                <section class="documents-section">
+
+                    <div class="section-heading">
+                        <div>
+                            <h2>Document Library</h2>
+                            <p>All your uploaded documents in one place.</p>
+                        </div>
+
+                        <span class="document-count" id="documentCount">0 files</span>
+                    </div>
+
+
+                    <div class="document-toolbar">
+
+                        <input
+                            type="search"
+                            id="searchInput"
+                            placeholder="Search your documents..."
+                        >
+
+                        <select id="typeFilter">
+                            <option value="all">All file types</option>
+                            <option value="pdf">PDF</option>
+                            <option value="docx">DOCX</option>
+                            <option value="txt">TXT</option>
+                            <option value="image">Images</option>
+                        </select>
+
+                    </div>
+
+
+                    <div class="table-wrapper">
+
+                        <table>
+
+                            <thead>
+                                <tr>
+                                    <th>DOCUMENT NAME</th>
+                                    <th>FILE TYPE</th>
+                                    <th>FILE SIZE</th>
+                                    <th>STATUS</th>
+                                    <th>ACTION</th>
+                                </tr>
+                            </thead>
+
+                            <tbody id="documentList">
+
+                                <tr id="emptyRow">
+                                    <td colspan="5" class="empty-state">
+                                        <div class="empty-icon">▤</div>
+                                        <strong>No documents yet</strong>
+                                        <p>Upload your first document to get started.</p>
+                                    </td>
+                                </tr>
+
+                            </tbody>
+
+                        </table>
+
+                    </div>
+
+                </section>
+
+            </section>
+
+
+
+
+<!-- ==================================
+     4. AI SUMMARIZER WORKSPACE
+=================================== -->
+
+<section class="view-panel" id="summarizerView" data-view="summarizer" hidden>
+
+    <div class="workspace-heading">
+
+        <button class="back-button" data-navigate="dashboard">
+            ← Back to Dashboard
+        </button>
+
+        <p class="eyebrow">AI-POWERED DOCUMENT INTELLIGENCE</p>
+
+        <h1>AI Document Summarizer</h1>
+
+        <p class="subtitle">
+            Transform lengthy documents into clear, easy-to-understand English summaries.
+        </p>
+
+    </div>
+
+    <section class="feature-workspace">
+
+        <!-- SUMMARY CONFIGURATION -->
+
+        <div class="feature-panel">
+
+            <h2>Configure Your Summary</h2>
+
+            <p>
+                Select a document and choose your preferred explanation style.
+            </p>
+
+            <label for="summaryDocumentSelect">
+                Select Document
+            </label>
+
+            <select id="summaryDocumentSelect">
+                <option value="">Choose a document</option>
+            </select>
+
+            <!-- Fixed language configuration for current development -->
+
+            <input
+                type="hidden"
+                id="summarySourceLanguage"
+                value="English"
+            >
+
+            <input
+                type="hidden"
+                id="summaryLanguage"
+                value="English"
+            >
+
+            <label for="summaryStyle">
+                Explanation Style
+            </label>
+
+            <select id="summaryStyle">
+
+                <option value="simple">Simple - Easy to Understand</option>
+                <option value="standard">Standard - Balanced Explanation</option>
+                <option value="detailed">Detailed - More Information</option>
+
+            </select>
+
+            <button
+                type="button"
+                class="primary-button"
+                id="generateSummaryBtn"
+            >
+                ✧ Generate AI Summary
+            </button>
+
+            <p
+                id="summaryMessage"
+                class="upload-message"
+                aria-live="polite"
+            ></p>
+
+        </div>
+
+        <!-- SUMMARY RESULT -->
+
+        <div class="feature-panel">
+
+            <div class="section-heading">
+                <div>
+                    <p class="eyebrow">AI-GENERATED INSIGHTS</p>
+                    <h2>Summary Result</h2>
+                </div>
+            </div>
+
+            <div id="summaryResult" class="result-container">
+
+                <div class="empty-state">
+
+                    <div class="empty-icon">✧</div>
+
+                    <strong>Your summary will appear here.</strong>
+
+                    <p>
+                        Select a document and explanation style
+                        to generate your English summary.
+                    </p>
+
+                </div>
+
+            </div>
+
+        </div>
+
+    </section>
+
+</section>
+
+
+            <!-- ==================================
+                 5. SEMANTIC SEARCH WORKSPACE
+            =================================== -->
+
+            <section class="view-panel" id="semantic-searchView"
+                     data-view="semantic-search" hidden>
+
+                <div class="workspace-heading">
+
+                    <button class="back-button" data-navigate="dashboard">
+                        ← Back to Dashboard
+                    </button>
+
+                    <p class="eyebrow">INTELLIGENT DOCUMENT DISCOVERY</p>
+                    <h1>AI Semantic Search</h1>
+                    <p class="subtitle">
+                        Search the meaning of your documents, not just matching keywords.
+                    </p>
+
+                </div>
+
+
+                <section class="feature-workspace">
+
+                    <div class="feature-panel">
+
+                        <h2>Search Your Knowledge Base</h2>
+
+                        <p>Enter a question or describe the information you need.</p>
+
+                        <div class="search-container">
+
+                            <input
+                                type="search"
+                                id="semanticSearchInput"
+                                placeholder="Example: What is this research paper about?"
+                            >
+
+                            <button
+                                type="button"
+                                id="semanticSearchBtn"
+                                class="primary-button"
+                            >
+                                Search
+                            </button>
+
+                        </div>
+
+                        <p id="semanticSearchMessage"
+                           class="upload-message"
+                           aria-live="polite"></p>
+
+                    </div>
+
+
+                    <div class="feature-panel">
+
+                        <h2>Search Results</h2>
+
+                        <div id="semanticSearchResults">
+                            <p>Relevant document results will appear here.</p>
+                        </div>
+
+                    </div>
+
+                </section>
+
+            </section>
+
+
+            <!-- ==================================
+                 6. DOCUMENT PROCESSING WORKSPACE
+            =================================== -->
+
+            <section class="view-panel" id="processingView"
+                     data-view="processing" hidden>
+
+                <div class="workspace-heading">
+
+                    <button class="back-button" data-navigate="dashboard">
+                        ← Back to Dashboard
+                    </button>
+
+                    <p class="eyebrow">DOCUMENT INTELLIGENCE</p>
+                    <h1>Document Processing</h1>
+                    <p class="subtitle">
+                        View extraction, OCR and AI processing results.
+                    </p>
+
+                </div>
+
+
+                <section class="feature-workspace">
+
+                    <div class="feature-panel">
+
+                        <h2>Processing Overview</h2>
+
+                        <p>
+                            When you upload a document, DocuMind AI automatically
+                            extracts its content and performs the available
+                            document analysis.
+                        </p>
+
+                        <button type="button" class="primary-button"
+                                data-navigate="upload">
+                            + Upload Document
+                        </button>
+
+                    </div>
+
+
+                    <div class="feature-panel">
+
+                        <h2>Processing History</h2>
+
+                        <div id="processingDocumentList">
+                            <p>Your document processing information will appear here.</p>
+                        </div>
+
+                    </div>
+
+                </section>
+
+            </section>
+
+
+            <!-- ==================================
+                 7. AI DOCUMENT ASSISTANT WORKSPACE
+            =================================== -->
+
+            <section class="view-panel" id="assistantView"
+                     data-view="assistant" hidden>
+
+                <div class="workspace-heading">
+
+                    <button class="back-button" data-navigate="dashboard">
+                        ← Back to Dashboard
+                    </button>
+
+                    <p class="eyebrow">YOUR AI KNOWLEDGE ASSISTANT</p>
+                    <h1>AI Document Assistant</h1>
+                    <p class="subtitle">
+                        Ask questions and get answers based on your uploaded documents.
+                    </p>
+
+                </div>
+
+
+                <section class="chat-section">
+
+                    <div class="chat-layout">
+
+                        <!-- CHAT HISTORY -->
+
+                        <aside class="chat-sidebar">
+
+    <button type="button" class="new-chat-button" id="newChatBtn">
+        + New Conversation
+    </button>
+
+    <button
+        type="button"
+        id="clearConversationsBtn"
+        class="clear-conversations-button"
+    >
+        Clear All Chats
+    </button>
+
+    <h3 class="chat-history-heading">Recent Conversations</h3>
+
+                            <div id="chatConversationList"
+                                 class="chat-conversation-list">
+
+                                <p class="chat-placeholder">
+                                    Your conversations will appear here.
+                                </p>
+
+                            </div>
+
+                        </aside>
+
+
+                        <!-- CHAT AREA -->
+
+                       <div class="chat-main">
+
+    <!-- CHAT DOCUMENT SELECTOR -->
+    <div class="chat-document-selector">
+        <label for="chatDocumentSelect">Knowledge Source</label>
+
+        <select id="chatDocumentSelect" required>
+            <option value="">Loading your documents...</option>
+        </select>
+
+        <p>Select which uploaded document the AI should use.</p>
+    </div>
+
+    <div id="chatMessages" class="chat-messages">
+
+        <div id="chatEmptyState" class="chat-empty-state">
+
+            <div class="chat-welcome-icon">◈</div>
+
+            <h2>Welcome to DocuMind AI Assistant</h2>
+
+            <p>
+                Ask questions about your uploaded documents
+                and explore your knowledge base.
+            </p>
+
+        </div>
+
+    </div>
+
+                            <form id="chatForm" class="chat-composer">
+
+                                <textarea
+                                    id="chatQuestionInput"
+                                    placeholder="Ask something about your documents..."
+                                    rows="2"
+                                    required
+                                ></textarea>
+
+                                <button
+                                    type="submit"
+                                    id="sendChatBtn"
+                                    class="primary-button"
+                                >
+                                    Send ↑
+                                </button>
+
+                            </form>
+
+                            <p id="chatMessageStatus"
+                               class="upload-message"
+                               aria-live="polite"></p>
+
+                            <p class="chat-disclaimer">
+                                AI-generated responses may contain errors.
+                                Verify important information against your source documents.
+                            </p>
+
+                        </div>
+
+                    </div>
+
+                </section>
+
+            </section>
+
+
+            <!-- FOOTER -->
+
+            <footer class="footer">
+                <span>© <span id="year"></span> DocuMind AI</span>
+                <span>Intelligent Document Management Platform</span>
+            </footer>
+
+        </div>
+
+    </main>
+
+</div>
+
+<script src="js/dashboard.js"></script>
+
+</body>
+</html>

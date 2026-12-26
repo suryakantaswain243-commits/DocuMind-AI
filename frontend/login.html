@@ -1,0 +1,77 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login | DocuMind AI</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/auth.css">
+</head>
+<body>
+
+<div class="auth-layout">
+    <section class="auth-brand">
+        <a href="index.html" class="brand-logo">
+            <span class="brand-icon">D</span>
+            DocuMind <span>AI</span>
+        </a>
+
+        <div class="brand-content">
+            <span class="brand-tag">WELCOME BACK</span>
+            <h1>Your intelligent document workspace awaits.</h1>
+            <p>Access your documents, explore AI summaries and find information faster.</p>
+
+            <div class="brand-benefits">
+                <div>✓ All your documents in one place</div>
+                <div>✓ Search information intelligently</div>
+                <div>✓ Chat with your documents</div>
+            </div>
+        </div>
+
+        <p class="brand-footer">© 2026 DocuMind AI</p>
+    </section>
+
+    <main class="auth-main">
+        <div class="auth-card">
+            <a href="index.html" class="mobile-logo">D <span>DocuMind AI</span></a>
+
+            <div class="auth-heading">
+                <span class="eyebrow">YOUR WORKSPACE</span>
+                <h2>Welcome back!</h2>
+                <p>Log in to continue using DocuMind AI.</p>
+            </div>
+
+            <form id="loginForm">
+                <div class="form-group">
+                    <label for="email">Email address</label>
+                    <input type="email" id="email" placeholder="you@example.com" autocomplete="email" required>
+                </div>
+
+                <div class="form-group">
+                    <div class="password-label">
+                        <label for="password">Password</label>
+                    </div>
+                    <input type="password" id="password" placeholder="Enter your password" autocomplete="current-password" required>
+                </div>
+
+                <p id="authMessage" class="auth-message" role="alert"></p>
+
+                <button type="submit" class="auth-button" id="loginButton">
+                    Log In →
+                </button>
+            </form>
+
+            <div class="auth-switch">
+                Don't have an account?
+                <a href="register.html">Create an account</a>
+            </div>
+
+            <a href="index.html" class="back-home">← Back to homepage</a>
+        </div>
+    </main>
+</div>
+
+<script src="js/auth.js"></script>
+</body>
+</html>

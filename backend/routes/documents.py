@@ -1,0 +1,942 @@
+import time
+import uuid
+import logging
+from typing import Literal
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    UploadFile,
+    HTTPException
+)
+
+from fastapi.responses import RedirectResponse
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from backend.auth import get_current_user
+from backend.database import get_db
+
+from backend.models import (
+    Document,
+    DocumentChunk,
+    DocumentSummary,
+    ProcessingHistory
+)
+
+from backend.services.storage_service import (
+    upload_file,
+    delete_file,
+    generate_download_url
+)
+
+from backend.services.document_processor import extract_document_text
+
+from backend.services.ai_service import (
+    summarize_text,
+    categorize_document
+)
+
+from backend.services.embedding_service import generate_embeddings
+
+
+# =====================================================
+# ROUTER CONFIGURATION
+# =====================================================
+
+router = APIRouter(
+    prefix="/api/documents",
+    tags=["Documents"]
+)
+
+logger = logging.getLogger(__name__)
+
+MAX_FILE_SIZE = 20 * 1024 * 1024
+
+ALLOWED_EXTENSIONS = {
+    ".pdf",
+    ".docx",
+    ".txt",
+    ".png",
+    ".jpg",
+    ".jpeg"
+}
+
+
+# =====================================================
+# SEMANTIC CHUNK CONFIGURATION
+# =====================================================
+
+CHUNK_SIZE = 200
+CHUNK_OVERLAP = 40
+
+
+# =====================================================
+# DATABASE ERROR HANDLING
+# =====================================================
+
+def safe_rollback(db: Session):
+    try:
+        db.rollback()
+
+    except Exception:
+        logger.exception("Database rollback failed.")
+
+        try:
+            db.close()
+        except Exception:
+            logger.exception("Database session close failed.")
+
+
+# =====================================================
+# TEXT CHUNKING
+# =====================================================
+
+def split_page_into_chunks(page_text: str):
+
+    words = page_text.split()
+
+    if not words:
+        return []
+
+    chunks = []
+
+    step = CHUNK_SIZE - CHUNK_OVERLAP
+
+    for start in range(0, len(words), step):
+
+        chunk_words = words[start:start + CHUNK_SIZE]
+
+        if not chunk_words:
+            break
+
+        chunks.append(" ".join(chunk_words))
+
+        if start + CHUNK_SIZE >= len(words):
+            break
+
+    return chunks
+
+
+# =====================================================
+# DOCUMENT TEXT RECONSTRUCTION
+# =====================================================
+
+def reconstruct_document_text(chunks):
+
+    pages = {}
+    previous_chunk = {}
+
+    for chunk in chunks:
+
+        page_number = chunk.page_number
+        words = (chunk.content or "").split()
+
+        if not words:
+            continue
+
+        if page_number not in pages:
+            pages[page_number] = []
+            previous_chunk[page_number] = None
+
+        previous = previous_chunk[page_number]
+
+        if previous:
+
+            overlap = 0
+
+            max_overlap = min(
+                CHUNK_OVERLAP,
+                len(words),
+                len(previous)
+            )
+
+            for size in range(max_overlap, 0, -1):
+
+                if previous[-size:] == words[:size]:
+                    overlap = size
+                    break
+
+            words = words[overlap:]
+
+        pages[page_number].extend(words)
+
+        if words:
+            previous_chunk[page_number] = words
+
+    return "\n\n".join(
+        " ".join(pages[page])
+        for page in sorted(pages)
+    )
+
+
+# =====================================================
+# SUMMARY REQUEST MODEL
+# =====================================================
+
+class SummaryRequest(BaseModel):
+
+    source_language: Literal[
+        "English",
+        "Hindi",
+        "Odia"
+    ] = "English"
+
+    language: Literal[
+        "English",
+        "Hindi",
+        "Odia"
+    ] = "English"
+
+    style: Literal[
+        "simple",
+        "standard",
+        "detailed"
+    ] = "simple"
+
+
+# =====================================================
+# UPLOAD DOCUMENT
+# =====================================================
+
+@router.post("/upload")
+async def upload_document(
+    file: UploadFile = File(...),
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+
+    filename = Path(
+        file.filename or "document"
+    ).name
+
+    extension = Path(filename).suffix.lower()
+
+    if extension not in ALLOWED_EXTENSIONS:
+
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported file type."
+        )
+
+    storage_key = None
+    upload_started = time.perf_counter()
+    stage_timings = {}
+    try:
+
+        # -------------------------------------------------
+        # 1. READ FILE WITH SIZE PROTECTION
+        # -------------------------------------------------
+
+        file_content = await file.read(MAX_FILE_SIZE + 1)
+
+        if not file_content:
+
+            raise HTTPException(
+                status_code=400,
+                detail="Uploaded file is empty."
+            )
+
+        if len(file_content) > MAX_FILE_SIZE:
+
+            raise HTTPException(
+                status_code=413,
+                detail="File size exceeds the maximum allowed limit of 20 MB."
+            )
+
+        logger.info(
+            "Starting document upload: %s (%s bytes)",
+            filename,
+            len(file_content)
+        )
+
+        # -------------------------------------------------
+        # 2. EXTRACT DOCUMENT TEXT
+        # -------------------------------------------------
+
+        logger.info("Upload stage 1: Extracting document text.")
+
+        extracted_pages = extract_document_text(
+            file_content,
+            filename
+        )
+
+        if not extracted_pages:
+
+            raise HTTPException(
+                status_code=400,
+                detail="No readable content found in the document."
+            )
+
+        full_text = "\n\n".join(
+            page.get("text", "")
+            for page in extracted_pages
+            if page.get("text", "").strip()
+        )
+
+        if not full_text.strip():
+
+            raise HTTPException(
+                status_code=400,
+                detail="No readable text found in the uploaded document."
+            )
+
+        logger.info(
+            "Text extraction completed. Pages: %s",
+            len(extracted_pages)
+        )
+
+        # -------------------------------------------------
+        # 3. GENERATE INITIAL SUMMARY AND CATEGORY
+        # -------------------------------------------------
+
+        logger.info("Upload stage 2: Generating summary.")
+
+        summary = summarize_text(
+            full_text,
+            language="English",
+            source_language="English",
+            style="simple"
+        )
+
+        category = categorize_document(full_text)
+
+        if not summary or not summary.strip():
+            raise ValueError("Initial summary generation returned empty text.")
+
+        # -------------------------------------------------
+        # 4. UPLOAD ORIGINAL FILE TO STORAGE
+        # -------------------------------------------------
+
+        logger.info("Upload stage 3: Uploading original file.")
+
+        storage_key = (
+            f"{current_user['user_id']}/"
+            f"{uuid.uuid4()}_{filename}"
+        )
+
+        upload_file(
+            file_content,
+            storage_key,
+            file.content_type or "application/octet-stream"
+        )
+
+        # -------------------------------------------------
+        # 5. CREATE DOCUMENT RECORD
+        # -------------------------------------------------
+
+        logger.info("Upload stage 4: Creating document record.")
+
+        document = Document(
+            owner_auth_id=current_user["user_id"],
+            original_filename=filename,
+            storage_key=storage_key,
+            content_type=(
+                file.content_type or "application/octet-stream"
+            ),
+            file_size=len(file_content),
+            page_count=len(extracted_pages),
+            status="uploaded",
+            category=category
+        )
+
+        db.add(document)
+        db.flush()
+
+        # -------------------------------------------------
+        # 6. CREATE DOCUMENT CHUNKS
+        # -------------------------------------------------
+
+        logger.info("Upload stage 5: Creating document chunks.")
+
+        created_chunks = []
+        chunk_texts = []
+
+        chunk_index = 0
+
+        for page_index, page in enumerate(extracted_pages):
+
+            page_text = page.get("text", "").strip()
+
+            if not page_text:
+                continue
+
+            page_number = page.get(
+                "page_number",
+                page_index + 1
+            )
+
+            page_chunks = split_page_into_chunks(page_text)
+
+            for chunk_content in page_chunks:
+
+                chunk = DocumentChunk(
+                    document_id=document.id,
+                    chunk_index=chunk_index,
+                    page_number=page_number,
+                    content=chunk_content
+                )
+
+                db.add(chunk)
+
+                created_chunks.append(chunk)
+                chunk_texts.append(chunk_content)
+
+                chunk_index += 1
+
+        db.flush()
+
+        logger.info(
+            "Created %s document chunks.",
+            len(created_chunks)
+        )
+
+        # -------------------------------------------------
+        # 7. GENERATE EMBEDDINGS
+        # -------------------------------------------------
+
+        if chunk_texts:
+
+            logger.info("Upload stage 6: Generating embeddings.")
+
+            embeddings = generate_embeddings(chunk_texts)
+
+            if len(embeddings) != len(created_chunks):
+
+                raise ValueError(
+                    "Embedding count does not match document chunk count."
+                )
+
+            # -------------------------------------------------
+            # 8. SAVE EMBEDDINGS
+            # -------------------------------------------------
+
+            logger.info("Upload stage 7: Saving embeddings.")
+
+            embedding_records = []
+
+            for chunk, embedding in zip(
+                created_chunks,
+                embeddings
+            ):
+
+                if len(embedding) != 384:
+
+                    raise ValueError(
+                        "Invalid embedding dimension. Expected 384."
+                    )
+
+                vector_string = (
+                    "["
+                    + ",".join(str(value) for value in embedding)
+                    + "]"
+                )
+
+                embedding_records.append({
+                    "document_id": str(document.id),
+                    "chunk_id": str(chunk.id),
+                    "embedding": vector_string
+                })
+
+            db.execute(
+                text("""
+                    INSERT INTO document_embeddings (
+                        document_id,
+                        chunk_id,
+                        embedding
+                    )
+                    VALUES (
+                        :document_id,
+                        :chunk_id,
+                        CAST(:embedding AS vector)
+                    )
+                """),
+                embedding_records
+            )
+
+        # -------------------------------------------------
+        # 9. SAVE INITIAL SUMMARY
+        # -------------------------------------------------
+
+        db.add(
+            DocumentSummary(
+                document_id=document.id,
+                summary_text=summary
+            )
+        )
+
+        # -------------------------------------------------
+        # 10. COMMIT TRANSACTION
+        # -------------------------------------------------
+
+        logger.info("Upload stage 8: Committing database records.")
+
+        db.commit()
+        db.refresh(document)
+
+        logger.info(
+            "Document uploaded successfully: %s",
+            filename
+        )
+
+        return {
+            "message": "Document uploaded and processed successfully",
+            "document": {
+                "id": str(document.id),
+                "filename": document.original_filename,
+                "file_size": document.file_size,
+                "page_count": document.page_count,
+                "category": document.category,
+                "status": document.status,
+                "summary": summary,
+                "total_chunks": len(created_chunks),
+                "embedded_chunks": len(created_chunks)
+            }
+        }
+
+    except HTTPException:
+
+        safe_rollback(db)
+        raise
+
+    except Exception as e:
+
+        logger.exception(
+            "DOCUMENT UPLOAD FAILED | Filename: %s | Error: %r",
+            filename,
+            e
+        )
+
+        safe_rollback(db)
+
+        if storage_key:
+
+            try:
+                delete_file(storage_key)
+
+            except Exception:
+
+                logger.exception(
+                    "Failed to clean up uploaded storage file."
+                )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Document processing failed. Check backend logs."
+        )
+
+    finally:
+
+        await file.close()
+
+
+# =====================================================
+# GET ALL DOCUMENTS
+# =====================================================
+
+@router.get("/")
+def get_documents(
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+
+    documents = (
+        db.query(Document)
+        .filter(
+            Document.owner_auth_id == current_user["user_id"]
+        )
+        .order_by(Document.created_at.desc())
+        .all()
+    )
+
+    results = []
+
+    for document in documents:
+
+        document_summary = (
+            db.query(DocumentSummary)
+            .filter(
+                DocumentSummary.document_id == document.id
+            )
+            .first()
+        )
+
+        results.append({
+            "id": str(document.id),
+            "filename": document.original_filename,
+            "file_size": document.file_size,
+            "content_type": document.content_type,
+            "page_count": document.page_count,
+            "category": document.category,
+            "status": document.status,
+            "summary": (
+                document_summary.summary_text
+                if document_summary else None
+            ),
+            "created_at": (
+                document.created_at.isoformat()
+                if document.created_at else None
+            )
+        })
+
+    return {
+        "message": "Documents retrieved successfully",
+        "total_documents": len(results),
+        "documents": results
+    }
+
+
+# =====================================================
+# GENERATE DOCUMENT SUMMARY
+# =====================================================
+
+@router.post("/{document_id}/summary")
+def generate_document_summary(
+    document_id: uuid.UUID,
+    request: SummaryRequest,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+
+    try:
+
+        document = (
+            db.query(Document)
+            .filter(
+                Document.id == document_id,
+                Document.owner_auth_id == current_user["user_id"]
+            )
+            .first()
+        )
+
+        if not document:
+
+            raise HTTPException(
+                status_code=404,
+                detail="Document not found."
+            )
+
+        document_id_value = document.id
+        filename = document.original_filename
+
+        chunks = (
+            db.query(DocumentChunk)
+            .filter(
+                DocumentChunk.document_id == document_id_value
+            )
+            .order_by(DocumentChunk.chunk_index.asc())
+            .all()
+        )
+
+        extracted_text = reconstruct_document_text(chunks).strip()
+
+        if not extracted_text:
+
+            raise HTTPException(
+                status_code=400,
+                detail="No extracted text is available for this document."
+            )
+
+        if (
+            request.language != "English"
+            or request.source_language != "English"
+        ):
+
+            raise HTTPException(
+                status_code=400,
+                detail="Currently, AI summarization supports English only."
+            )
+
+        summary = summarize_text(
+            extracted_text,
+            language="English",
+            source_language="English",
+            style=request.style
+        )
+
+        if not summary or not summary.strip():
+
+            raise ValueError(
+                "The summarization system returned an empty summary."
+            )
+
+        existing_summary = (
+            db.query(DocumentSummary)
+            .filter(
+                DocumentSummary.document_id == document_id_value
+            )
+            .first()
+        )
+
+        if existing_summary:
+            existing_summary.summary_text = summary
+
+        else:
+            db.add(
+                DocumentSummary(
+                    document_id=document_id_value,
+                    summary_text=summary
+                )
+            )
+
+        db.commit()
+
+        return {
+            "success": True,
+            "message": "AI summary generated successfully",
+            "document_id": str(document_id_value),
+            "filename": filename,
+            "summary": summary,
+            "source_language": "English",
+            "language": "English",
+            "style": request.style,
+            "generated": True
+        }
+
+    except HTTPException:
+        safe_rollback(db)
+        raise
+
+    except ValueError as e:
+
+        safe_rollback(db)
+
+        logger.exception("Summary generation validation error.")
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(e)
+        )
+
+    except Exception:
+
+        safe_rollback(db)
+
+        logger.exception("AI summary generation failed.")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate document summary. Please try again."
+        )
+
+
+# =====================================================
+# DOWNLOAD DOCUMENT
+# =====================================================
+
+@router.get("/{document_id}/download")
+def download_document(
+    document_id: uuid.UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+
+    document = (
+        db.query(Document)
+        .filter(
+            Document.id == document_id,
+            Document.owner_auth_id == current_user["user_id"]
+        )
+        .first()
+    )
+
+    if not document:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found."
+        )
+
+    if not document.storage_key:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Document file is not available in storage."
+        )
+
+    try:
+
+        download_url = generate_download_url(
+            document.storage_key,
+            document.original_filename
+        )
+
+        return RedirectResponse(
+            url=download_url,
+            status_code=307
+        )
+
+    except Exception:
+
+        logger.exception("Document download URL generation failed.")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate document download link."
+        )
+
+
+# =====================================================
+# DELETE DOCUMENT
+# =====================================================
+
+@router.delete("/{document_id}")
+def delete_document(
+    document_id: uuid.UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+
+    document = (
+        db.query(Document)
+        .filter(
+            Document.id == document_id,
+            Document.owner_auth_id == current_user["user_id"]
+        )
+        .first()
+    )
+
+    if not document:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found."
+        )
+
+    filename = document.original_filename
+    storage_key = document.storage_key
+
+    try:
+
+        # Delete database records first, within one transaction.
+
+        db.execute(
+            text("""
+                DELETE FROM document_embeddings
+                WHERE document_id = :document_id
+            """),
+            {"document_id": str(document_id)}
+        )
+
+        db.query(DocumentChunk).filter(
+            DocumentChunk.document_id == document.id
+        ).delete(synchronize_session=False)
+
+        db.query(DocumentSummary).filter(
+            DocumentSummary.document_id == document.id
+        ).delete(synchronize_session=False)
+
+        db.query(ProcessingHistory).filter(
+            ProcessingHistory.document_id == document.id
+        ).delete(synchronize_session=False)
+
+        db.delete(document)
+
+        db.commit()
+
+        # Remove original storage file after database commit.
+
+        if storage_key:
+
+            try:
+                delete_file(storage_key)
+
+            except Exception:
+
+                logger.exception(
+                    "Database deletion succeeded but storage cleanup failed."
+                )
+
+        return {
+            "message": "Document deleted successfully",
+            "document_id": str(document_id),
+            "filename": filename
+        }
+
+    except Exception:
+
+        safe_rollback(db)
+
+        logger.exception("Document deletion failed.")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to delete document."
+        )
+
+
+# =====================================================
+# GET SINGLE DOCUMENT DETAILS
+# =====================================================
+
+@router.get("/{document_id}")
+def get_document(
+    document_id: uuid.UUID,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+
+    document = (
+        db.query(Document)
+        .filter(
+            Document.id == document_id,
+            Document.owner_auth_id == current_user["user_id"]
+        )
+        .first()
+    )
+
+    if not document:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found."
+        )
+
+    document_summary = (
+        db.query(DocumentSummary)
+        .filter(
+            DocumentSummary.document_id == document.id
+        )
+        .first()
+    )
+
+    chunks = (
+        db.query(DocumentChunk)
+        .filter(
+            DocumentChunk.document_id == document.id
+        )
+        .order_by(DocumentChunk.chunk_index.asc())
+        .all()
+    )
+
+    extracted_text = reconstruct_document_text(chunks)
+
+    return {
+        "message": "Document details retrieved successfully",
+        "document": {
+            "id": str(document.id),
+            "filename": document.original_filename,
+            "file_size": document.file_size,
+            "content_type": document.content_type,
+            "page_count": document.page_count,
+            "category": document.category,
+            "status": document.status,
+            "summary": (
+                document_summary.summary_text
+                if document_summary else None
+            ),
+            "extracted_text": extracted_text,
+            "created_at": (
+                document.created_at.isoformat()
+                if document.created_at else None
+            ),
+            "updated_at": (
+                document.updated_at.isoformat()
+                if document.updated_at else None
+            )
+        }
+    }
