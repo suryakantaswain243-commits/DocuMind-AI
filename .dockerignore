@@ -1,0 +1,14 @@
+
+venv/
+.env
+.env.*
+!.env.example
+.git/
+.github/
+.vscode/
+__pycache__/
+*.pyc
+*.log
+.pytest_cache/
+test_qwen.py
+test_sarvam.py

@@ -4,7 +4,7 @@ import pymupdf as fitz
 import pytesseract
 import subprocess
 import tempfile
-
+import shutil
 from io import BytesIO
 from pathlib import Path
 from PIL import Image, ImageOps, ImageEnhance
@@ -22,7 +22,8 @@ pytesseract.pytesseract.tesseract_cmd = (
 )
 
 LIBREOFFICE_PATH = (
-    r"C:\Program Files\LibreOffice\program\soffice.exe"
+    shutil.which("soffice")
+    or r"C:\Program Files\LibreOffice\program\soffice.exe"
 )
 
 OCR_LANGUAGE_OPTIONS = {
