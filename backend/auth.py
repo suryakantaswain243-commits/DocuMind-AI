@@ -1,5 +1,6 @@
 
 import os
+import threading
 from pathlib import Path
 
 import jwt
@@ -11,18 +12,38 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-AUTH_BASE_URL = os.getenv("NEON_AUTH_BASE_URL")
-JWKS_URL = os.getenv("NEON_AUTH_JWKS_URL")
-
-if not AUTH_BASE_URL or not JWKS_URL:
-    raise RuntimeError("Neon Auth configuration is missing")
+AUTH_BASE_URL = (os.getenv("NEON_AUTH_BASE_URL") or "").strip()
+JWKS_URL = (os.getenv("NEON_AUTH_JWKS_URL") or "").strip()
 
 # Neon Managed Auth issuer is the URL origin.
-ISSUER = AUTH_BASE_URL.split("/neondb/")[0].rstrip("/")
+ISSUER = AUTH_BASE_URL.split("/neondb/")[0].rstrip("/") if AUTH_BASE_URL else ""
 
-jwks_client = PyJWKClient(JWKS_URL)
+_jwks_client = None
+_jwks_lock = threading.Lock()
 
 security = HTTPBearer(auto_error=False)
+
+
+def _get_jwks_client() -> PyJWKClient:
+    global _jwks_client
+
+    if not AUTH_BASE_URL or not JWKS_URL:
+        raise HTTPException(
+            status_code=503,
+            detail="Authentication service is not configured."
+        )
+
+    if _jwks_client is None:
+        with _jwks_lock:
+            if _jwks_client is None:
+                _jwks_client = PyJWKClient(
+                    JWKS_URL,
+                    cache_keys=True,
+                    lifespan=600,
+                    timeout=10,
+                )
+
+    return _jwks_client
 
 
 def get_current_user(
@@ -34,10 +55,12 @@ def get_current_user(
             detail="Authentication required"
         )
 
+    client = _get_jwks_client()
+
     try:
         token = credentials.credentials
 
-        signing_key = jwks_client.get_signing_key_from_jwt(token)
+        signing_key = client.get_signing_key_from_jwt(token)
 
         payload = jwt.decode(
             token,

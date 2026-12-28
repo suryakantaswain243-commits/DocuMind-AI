@@ -1,4 +1,5 @@
 
+import gc
 import logging
 import threading
 from pathlib import Path
@@ -97,6 +98,7 @@ def get_embedding_model():
 
                 embedding_model = session
                 tokenizer = sp_tokenizer
+                gc.collect()
 
                 logger.info(
                     "ONNX E5 model (%s) loaded successfully.",
@@ -104,6 +106,22 @@ def get_embedding_model():
                 )
 
     return embedding_model
+
+
+def unload_embedding_model():
+    """
+    Temporarily release the ONNX session and tokenizer to free ~250 MB RAM
+    before spawning heavy external subprocesses (e.g., LibreOffice) on
+    512 MB hosting instances. The next embedding call reloads lazily.
+    """
+    global embedding_model, tokenizer
+
+    with model_lock:
+        if embedding_model is not None or tokenizer is not None:
+            logger.info("Unloading ONNX E5 model to free memory...")
+            embedding_model = None
+            tokenizer = None
+            gc.collect()
 
 
 # =====================================================

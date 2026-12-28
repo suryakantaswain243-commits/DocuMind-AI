@@ -90,7 +90,7 @@ def database_health():
         }
     except Exception:
         raise HTTPException(
-            status_code=500,
+            status_code=503,
             detail="Database connection failed. Check backend configuration."
         )
 
@@ -114,15 +114,22 @@ def get_profile(
 ):
     user_id = current_user["user_id"]
 
-    profile = db.query(UserProfile).filter(
-        UserProfile.auth_user_id == user_id
-    ).first()
+    try:
+        profile = db.query(UserProfile).filter(
+            UserProfile.auth_user_id == user_id
+        ).first()
 
-    if not profile:
-        profile = UserProfile(auth_user_id=user_id)
-        db.add(profile)
-        db.commit()
-        db.refresh(profile)
+        if not profile:
+            profile = UserProfile(auth_user_id=user_id)
+            db.add(profile)
+            db.commit()
+            db.refresh(profile)
+    except Exception:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to access user profile right now."
+        )
 
     return {
         "message": "User profile retrieved successfully",

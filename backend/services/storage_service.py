@@ -9,11 +9,8 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BASE_DIR / ".env")
 
-BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET")
-ENDPOINT_URL = os.getenv("AWS_ENDPOINT_URL_S3")
-
-if not BUCKET_NAME or not ENDPOINT_URL:
-    raise RuntimeError("Neon Storage configuration is missing")
+BUCKET_NAME = (os.getenv("AWS_STORAGE_BUCKET") or "").strip()
+ENDPOINT_URL = (os.getenv("AWS_ENDPOINT_URL_S3") or "").strip()
 
 _storage_client = None
 _client_lock = threading.Lock()
@@ -21,6 +18,9 @@ _client_lock = threading.Lock()
 
 def get_storage_client():
     global _storage_client
+
+    if not BUCKET_NAME or not ENDPOINT_URL:
+        raise RuntimeError("Neon Storage configuration is missing")
 
     if _storage_client is None:
         with _client_lock:
@@ -36,7 +36,10 @@ def get_storage_client():
                     aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY"),
                     config=Config(
                         signature_version="s3v4",
-                        s3={"addressing_style": "path"}
+                        s3={"addressing_style": "path"},
+                        connect_timeout=10,
+                        read_timeout=30,
+                        retries={"max_attempts": 2},
                     )
                 )
 

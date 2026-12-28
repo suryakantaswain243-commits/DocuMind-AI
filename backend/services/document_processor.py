@@ -2,6 +2,7 @@
 import logging
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from io import BytesIO
@@ -328,6 +329,12 @@ def extract_docx_text(
                 str(temp_path),
                 str(docx_path)
             ]
+
+            # Free the ONNX session before launching LibreOffice so the
+            # combined RAM stays well under Render Free's 512 MB limit.
+            emb_mod = sys.modules.get("backend.services.embedding_service")
+            if emb_mod is not None and hasattr(emb_mod, "unload_embedding_model"):
+                emb_mod.unload_embedding_model()
 
             with _heavy_process_lock:
                 result = subprocess.run(
