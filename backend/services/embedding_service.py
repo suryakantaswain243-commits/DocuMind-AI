@@ -155,18 +155,34 @@ def _encode_batch(texts: list[str]):
 
     input_ids, attention_mask = _encode_texts(texts)
 
-    outputs = model.run(
-        ["sentence_embedding"],
-        {
-            "input_ids": input_ids,
-            "attention_mask": attention_mask
-        }
-    )
+    input_names = {item.name for item in model.get_inputs()}
+    output_names = [item.name for item in model.get_outputs()]
 
-    embeddings = np.asarray(
-        outputs[0],
-        dtype=np.float32
-    )
+    feed = {
+        "input_ids": input_ids,
+        "attention_mask": attention_mask,
+    }
+    if "token_type_ids" in input_names:
+        feed["token_type_ids"] = np.zeros_like(input_ids, dtype=np.int64)
+
+    if "sentence_embedding" in output_names:
+        outputs = model.run(["sentence_embedding"], feed)
+        embeddings = np.asarray(outputs[0], dtype=np.float32)
+    else:
+        target_output = (
+            "last_hidden_state"
+            if "last_hidden_state" in output_names
+            else output_names[0]
+        )
+        token_embeddings = np.asarray(
+            model.run([target_output], feed)[0],
+            dtype=np.float32,
+        )
+        # Masked mean pooling matches SentenceTransformers E5 pooling exactly.
+        mask_expanded = attention_mask[:, :, None].astype(np.float32)
+        summed = np.sum(token_embeddings * mask_expanded, axis=1)
+        counts = np.clip(np.sum(mask_expanded, axis=1), a_min=1e-9, a_max=None)
+        embeddings = summed / counts
 
     expected_shape = (
         len(texts),

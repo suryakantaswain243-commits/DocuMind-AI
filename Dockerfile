@@ -1,8 +1,32 @@
-FROM python:3.12-slim
+# =====================================================
+# STAGE 1: BUILD OR FETCH COMPRESSED ONNX MODEL
+# =====================================================
+FROM python:3.12-slim AS model-builder
+
+WORKDIR /build
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir numpy onnx
+
+COPY scripts/build_onnx_model.py ./scripts/build_onnx_model.py
+COPY onnx-e5/ ./onnx-e5/
+
+# Optional: set ONNX_MODEL_URL to download a pre-built model_int8emb.onnx.
+# If unset, scripts/build_onnx_model.py automatically downloads the official
+# intfloat/multilingual-e5-small ONNX model from Hugging Face and compresses
+# its word_embeddings table to INT8 (~174 MB, exact ranking parity).
+ARG ONNX_MODEL_URL=""
+RUN ONNX_MODEL_URL="$ONNX_MODEL_URL" python scripts/build_onnx_model.py
+
 
 # =====================================================
-# PYTHON & MEMORY CONFIGURATION
+# STAGE 2: LEAN PRODUCTION RUNTIME IMAGE
 # =====================================================
+FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
@@ -16,10 +40,7 @@ ENV NUMEXPR_NUM_THREADS=1
 
 WORKDIR /app
 
-# =====================================================
-# SYSTEM DEPENDENCIES
-# =====================================================
-
+# System dependencies for DOCX conversion and OCR.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     libreoffice-writer \
@@ -32,34 +53,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
-# =====================================================
-# PYTHON DEPENDENCIES (NO PYTORCH / TRANSFORMERS)
-# =====================================================
-
+# Python runtime dependencies (NO PyTorch / Transformers / onnx build tools).
 COPY requirements-deploy.txt .
 
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements-deploy.txt
 
-# =====================================================
-# APPLICATION & ONNX MODEL FILES
-# =====================================================
-
+# Application code & model artifacts.
 COPY backend ./backend
 COPY frontend ./frontend
-
-# Copy onnx-e5 directory from build context (contains sentencepiece.bpe.model).
-# On GitHub/Render, onnx-e5/*.onnx is gitignored (174 MB > GitHub 100 MB limit),
-# so pass ONNX_MODEL_URL (direct download URL, e.g. GitHub Release or S3).
-ARG ONNX_MODEL_URL=""
-COPY onnx-e5/ ./onnx-e5/
-
-RUN ONNX_MODEL_URL="$ONNX_MODEL_URL" python -c "import os, sys, urllib.request; target = 'onnx-e5/model_int8emb.onnx'; spm = 'onnx-e5/sentencepiece.bpe.model'; url = os.environ.get('ONNX_MODEL_URL', '').strip(); assert os.path.exists(spm), 'Missing required tokenizer: ' + spm; (None if os.path.exists(target) else (print('ERROR: model_int8emb.onnx missing and ONNX_MODEL_URL is empty', file=sys.stderr) or sys.exit(1) if not url else (print('Downloading model_int8emb.onnx...') or urllib.request.urlretrieve(url, target)))); size = os.path.getsize(target); print(f'Model ready: {target} ({size / 1048576:.2f} MB)'); assert size > 50 * 1024 * 1024, f'Model too small: {size} bytes'" \
-    && rm -f onnx-e5/model.onnx onnx-e5/tokenizer.json
-
-# =====================================================
-# SERVER CONFIGURATION
-# =====================================================
+COPY --from=model-builder /build/onnx-e5/model_int8emb.onnx ./onnx-e5/model_int8emb.onnx
+COPY onnx-e5/sentencepiece.bpe.model ./onnx-e5/sentencepiece.bpe.model
 
 ENV PORT=10000
 
