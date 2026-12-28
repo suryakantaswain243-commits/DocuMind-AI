@@ -1,6 +1,9 @@
 
 import re
+import uuid
 import logging
+from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -31,6 +34,37 @@ logger = logging.getLogger(__name__)
 class SearchRequest(BaseModel):
     query: str = Field(min_length=2, max_length=1000)
     top_k: int = Field(default=5, ge=1, le=20)
+    document_id: uuid.UUID | None = None
+    file_type: Literal["all", "pdf", "docx", "txt", "image"] = "all"
+    filename_filter: str | None = Field(default=None, max_length=200)
+    sort_by: Literal["relevance", "similarity", "keywords", "page"] = "relevance"
+
+
+def _classify_file_type(filename: str) -> str:
+    ext = Path(filename or "").suffix.lower()
+    if ext == ".pdf":
+        return "PDF"
+    if ext == ".docx":
+        return "DOCX"
+    if ext == ".txt":
+        return "TXT"
+    if ext in {".png", ".jpg", ".jpeg"}:
+        return "IMAGE"
+    return "FILE"
+
+
+def _find_matched_terms(content: str, keywords: list[str]) -> list[str]:
+    if not content or not keywords:
+        return []
+    matched = []
+    content_lower = content.lower()
+    for keyword in keywords:
+        if keyword.isascii():
+            if re.search(rf"\b{re.escape(keyword)}\b", content, flags=re.IGNORECASE):
+                matched.append(keyword)
+        elif keyword in content_lower:
+            matched.append(keyword)
+    return matched
 
 
 # =====================================================
@@ -71,6 +105,38 @@ def extract_keywords(query):
     return keywords[:8]
 
 
+def _build_keyword_sql(keywords, prefix="keyword", column="dc.content"):
+    """
+    Build safe SQL predicates using PostgreSQL word-boundary regex (\\m...\\M)
+    for ASCII words (prevents 'ai' matching 'email'/'train') and ILIKE for
+    non-ASCII scripts such as Hindi/Odia.
+    """
+    conditions = []
+    score_parts = []
+    params = {}
+
+    for index, keyword in enumerate(keywords):
+        param_name = f"{prefix}_{index}"
+        if keyword.isascii():
+            # Word boundaries prevent substring false positives.
+            conditions.append(f"{column} ~* :{param_name}")
+            score_parts.append(
+                f"CASE WHEN {column} ~* :{param_name} THEN 1 ELSE 0 END"
+            )
+            params[param_name] = rf"\m{re.escape(keyword)}\M"
+        else:
+            conditions.append(f"{column} ILIKE :{param_name}")
+            score_parts.append(
+                f"CASE WHEN {column} ILIKE :{param_name} THEN 1 ELSE 0 END"
+            )
+            params[param_name] = f"%{keyword}%"
+
+    if not conditions:
+        return "FALSE", "0", {}
+
+    return " OR ".join(conditions), " + ".join(score_parts), params
+
+
 def generate_relevant_snippet(content, query, max_length=650):
     """Extract a relevant and readable snippet."""
 
@@ -93,11 +159,13 @@ def generate_relevant_snippet(content, query, max_length=650):
 
     for index, sentence in enumerate(sentences):
 
-        sentence_lower = sentence.lower()
-
         score = sum(
             1 for keyword in keywords
-            if keyword in sentence_lower
+            if (
+                re.search(rf"\b{re.escape(keyword)}\b", sentence, flags=re.IGNORECASE)
+                if keyword.isascii()
+                else keyword in sentence.lower()
+            )
         )
 
         if score > 0:
@@ -184,45 +252,37 @@ def semantic_search(
         )
 
         # -------------------------------------------------
-        # 2. Prepare keyword conditions
+        # 2. Verify optional document ownership
+        # -------------------------------------------------
+
+        if request.document_id is not None:
+            owned_doc = db.execute(
+                text("""
+                    SELECT 1 FROM documents
+                    WHERE id = CAST(:document_id AS uuid)
+                      AND owner_auth_id = :user_id
+                """),
+                {
+                    "document_id": str(request.document_id),
+                    "user_id": current_user["user_id"]
+                }
+            ).scalar()
+
+            if not owned_doc:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Selected document was not found in your library."
+                )
+
+        # -------------------------------------------------
+        # 3. Prepare keyword conditions (word-boundary safe)
         # -------------------------------------------------
 
         keywords = extract_keywords(search_query)
 
-        keyword_parameters = {}
-
-        if keywords:
-
-            keyword_conditions = []
-            keyword_score_parts = []
-
-            for index, keyword in enumerate(keywords):
-
-                parameter_name = f"keyword_{index}"
-
-                keyword_conditions.append(
-                    f"dc.content ILIKE :{parameter_name}"
-                )
-
-                keyword_score_parts.append(
-                    f"CASE WHEN dc.content ILIKE :{parameter_name} "
-                    "THEN 1 ELSE 0 END"
-                )
-
-                keyword_parameters[parameter_name] = (
-                    f"%{keyword}%"
-                )
-
-            keyword_where = " OR ".join(keyword_conditions)
-
-            keyword_score_expression = " + ".join(
-                keyword_score_parts
-            )
-
-        else:
-
-            keyword_where = "FALSE"
-            keyword_score_expression = "0"
+        keyword_where, keyword_score_expression, keyword_parameters = (
+            _build_keyword_sql(keywords, prefix="keyword", column="dc.content")
+        )
 
         # -------------------------------------------------
         # 3. Retrieve semantic and keyword candidates
@@ -232,6 +292,41 @@ def semantic_search(
             max(request.top_k * 8, 40),
             100
         )
+
+        filter_clauses = []
+        filter_params = {}
+
+        if request.document_id is not None:
+            filter_clauses.append("AND d.id = CAST(:document_id AS uuid)")
+            filter_params["document_id"] = str(request.document_id)
+
+        filename_filter = (request.filename_filter or "").strip()
+        if filename_filter:
+            filter_clauses.append("AND d.original_filename ILIKE :filename_filter")
+            filter_params["filename_filter"] = f"%{filename_filter}%"
+
+        if request.file_type == "pdf":
+            filter_clauses.append("AND LOWER(d.original_filename) LIKE '%.pdf'")
+        elif request.file_type == "docx":
+            filter_clauses.append("AND LOWER(d.original_filename) LIKE '%.docx'")
+        elif request.file_type == "txt":
+            filter_clauses.append("AND LOWER(d.original_filename) LIKE '%.txt'")
+        elif request.file_type == "image":
+            filter_clauses.append(
+                "AND (LOWER(d.original_filename) LIKE '%.png' "
+                "OR LOWER(d.original_filename) LIKE '%.jpg' "
+                "OR LOWER(d.original_filename) LIKE '%.jpeg')"
+            )
+
+        document_filter_sql = "\n                  ".join(filter_clauses)
+
+        order_by_map = {
+            "relevance": "ranking_score DESC, c.similarity DESC",
+            "similarity": "c.similarity DESC, ranking_score DESC",
+            "keywords": "c.keyword_score DESC, c.similarity DESC",
+            "page": "d.original_filename ASC, dc.page_number ASC NULLS LAST, dc.chunk_index ASC",
+        }
+        order_by_sql = order_by_map[request.sort_by]
 
         sql_query = text(f"""
             WITH vector_candidates AS (
@@ -254,6 +349,7 @@ def semantic_search(
                     ON d.id = de.document_id
 
                 WHERE d.owner_auth_id = :user_id
+                  {document_filter_sql}
 
                 ORDER BY
                     de.embedding <=> CAST(:embedding AS vector)
@@ -275,9 +371,8 @@ def semantic_search(
 
                 WHERE
                     d.owner_auth_id = :user_id
+                    {document_filter_sql}
                     AND ({keyword_where})
-
-                GROUP BY dc.id, dc.content
             ),
 
             keyword_candidates AS (
@@ -327,12 +422,14 @@ def semantic_search(
             SELECT
                 d.id AS document_id,
                 d.original_filename AS filename,
+                d.content_type AS content_type,
 
                 dc.id AS chunk_id,
                 dc.content AS content,
                 dc.page_number AS page_number,
 
                 c.similarity,
+                c.keyword_score,
 
                 (
                     COALESCE(
@@ -355,10 +452,10 @@ def semantic_search(
                 ON d.id = dc.document_id
 
             WHERE d.owner_auth_id = :user_id
+              {document_filter_sql}
 
             ORDER BY
-                ranking_score DESC,
-                c.similarity DESC
+                {order_by_sql}
 
             LIMIT :limit
         """)
@@ -370,6 +467,7 @@ def semantic_search(
             "limit": request.top_k
         }
 
+        parameters.update(filter_params)
         parameters.update(keyword_parameters)
 
         results = db.execute(
@@ -392,6 +490,11 @@ def semantic_search(
                 search_query
             )
 
+            matched_terms = _find_matched_terms(
+                original_content,
+                keywords
+            )
+
             matches.append({
 
                 "document_id": str(
@@ -399,6 +502,10 @@ def semantic_search(
                 ),
 
                 "filename": result["filename"],
+
+                "content_type": result["content_type"],
+
+                "file_type": _classify_file_type(result["filename"]),
 
                 "chunk_id": str(
                     result["chunk_id"]
@@ -408,9 +515,18 @@ def semantic_search(
 
                 "content": snippet,
 
+                "matched_terms": matched_terms,
+
                 "similarity": round(
                     float(result["similarity"]),
                     4
+                ),
+
+                "keyword_score": int(result["keyword_score"] or 0),
+
+                "ranking_score": round(
+                    float(result["ranking_score"] or 0.0),
+                    6
                 )
 
             })
@@ -422,6 +538,14 @@ def semantic_search(
         return {
             "message": "Hybrid search completed successfully",
             "query": search_query,
+            "document_id": (
+                str(request.document_id)
+                if request.document_id is not None
+                else None
+            ),
+            "file_type": request.file_type,
+            "filename_filter": filename_filter or None,
+            "sort_by": request.sort_by,
             "total_results": len(matches),
             "results": matches
         }

@@ -20,10 +20,13 @@ class Base(DeclarativeBase):
     pass
 
 
-# Neon PostgreSQL connection
+# Neon PostgreSQL connection (compact pool for low-memory deployment)
 engine = create_engine(
     DATABASE_URL,
-    pool_pre_ping=True
+    pool_pre_ping=True,
+    pool_size=2,
+    max_overflow=3,
+    pool_recycle=300
 )
 
 

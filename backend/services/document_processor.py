@@ -1,13 +1,12 @@
 
 import logging
-import pymupdf as fitz
-import pytesseract
+import shutil
 import subprocess
 import tempfile
-import shutil
+import threading
 from io import BytesIO
+
 from pathlib import Path
-from PIL import Image, ImageOps, ImageEnhance
 
 
 logger = logging.getLogger(__name__)
@@ -17,8 +16,9 @@ logger = logging.getLogger(__name__)
 # CONFIGURATION
 # =====================================================
 
-pytesseract.pytesseract.tesseract_cmd = (
-    r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+TESSERACT_PATH = (
+    shutil.which("tesseract")
+    or r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 )
 
 LIBREOFFICE_PATH = (
@@ -37,25 +37,55 @@ OCR_LANGUAGE_OPTIONS = {
 
 DEFAULT_OCR_LANGUAGE = "eng"
 
+# Lower resolution reduces temporary memory usage.
+PDF_OCR_SCALE = 1.5
+MIN_TEXT_CHARS_WITHOUT_OCR = 20
+
+# Serialize heavy external subprocesses (LibreOffice / Tesseract) to avoid
+# concurrent RAM spikes on 512 MB hosting instances.
+_heavy_process_lock = threading.Lock()
+
 
 # =====================================================
 # IMAGE PREPROCESSING
 # =====================================================
 
 def preprocess_image(image):
-    """Improve image readability before OCR."""
+    """Convert an image to grayscale and improve contrast."""
+    from PIL import ImageOps, ImageEnhance
+
+    current_image = image
 
     try:
-        image = ImageOps.exif_transpose(image)
-        image = image.convert("RGB")
-        image = ImageOps.grayscale(image)
-        image = ImageEnhance.Contrast(image).enhance(1.5)
+        corrected_image = ImageOps.exif_transpose(current_image)
 
-        return image
+        if corrected_image is not current_image:
+            current_image.close()
+
+        current_image = corrected_image
+
+        grayscale_image = current_image.convert("L")
+        current_image.close()
+
+        current_image = grayscale_image
+
+        enhanced_image = ImageEnhance.Contrast(
+            current_image
+        ).enhance(1.5)
+
+        current_image.close()
+
+        current_image = enhanced_image
+
+        return current_image
 
     except Exception:
         logger.exception("Image preprocessing failed")
-        return image
+
+        if current_image is not image:
+            current_image.close()
+
+        raise
 
 
 # =====================================================
@@ -66,16 +96,22 @@ def extract_text_using_ocr(
     image,
     language=DEFAULT_OCR_LANGUAGE
 ):
-    """Extract readable text from an image using Tesseract."""
+    """Extract text while releasing temporary image memory."""
+    import pytesseract
+
+    pytesseract.pytesseract.tesseract_cmd = TESSERACT_PATH
+
+    processed_image = None
 
     try:
         processed_image = preprocess_image(image)
 
-        text = pytesseract.image_to_string(
-            processed_image,
-            lang=language,
-            config="--psm 3"
-        )
+        with _heavy_process_lock:
+            text = pytesseract.image_to_string(
+                processed_image,
+                lang=language,
+                config="--psm 3"
+            )
 
         return text.strip()
 
@@ -89,10 +125,91 @@ def extract_text_using_ocr(
             f"OCR language data is unavailable or invalid: {str(e)}"
         )
 
+    except ValueError:
+        raise
+
     except Exception as e:
         raise ValueError(
             f"OCR extraction failed: {str(e)}"
         )
+
+    finally:
+        if processed_image is not None:
+            processed_image.close()
+
+
+# =====================================================
+# INTERNAL PDF PAGE EXTRACTION
+# =====================================================
+
+def _extract_pdf_pages(pdf, ocr_language):
+    """Extract text page by page from an already opened PDF."""
+    import pymupdf as fitz
+    from PIL import Image
+
+    extracted_pages = []
+
+    for page_number, page in enumerate(pdf, start=1):
+
+        text = page.get_text("text").strip()
+        non_space_chars = sum(1 for c in text if not c.isspace())
+
+        # Run OCR when normal text extraction is empty or looks like
+        # a scanned page with only a stray page number/header.
+        should_ocr = (
+            non_space_chars == 0
+            or (
+                non_space_chars < MIN_TEXT_CHARS_WITHOUT_OCR
+                and bool(page.get_images(full=False))
+            )
+        )
+
+        if should_ocr:
+
+            logger.info(
+                "Running OCR on PDF page %s",
+                page_number
+            )
+
+            pix = None
+            image = None
+
+            try:
+                pix = page.get_pixmap(
+                    matrix=fitz.Matrix(
+                        PDF_OCR_SCALE,
+                        PDF_OCR_SCALE
+                    ),
+                    colorspace=fitz.csRGB,
+                    alpha=False
+                )
+
+                # Avoid creating an intermediate PNG file/buffer.
+                image = Image.frombytes(
+                    "RGB",
+                    (pix.width, pix.height),
+                    pix.samples
+                )
+
+                text = extract_text_using_ocr(
+                    image,
+                    ocr_language
+                )
+
+            finally:
+                if image is not None:
+                    image.close()
+
+                if pix is not None:
+                    del pix
+
+        extracted_pages.append({
+            "page_number": page_number,
+            "content": text,
+            "text": text
+        })
+
+    return extracted_pages
 
 
 # =====================================================
@@ -104,57 +221,31 @@ def extract_pdf_text(
     ocr_language=DEFAULT_OCR_LANGUAGE
 ):
     """Extract text from normal and scanned PDF documents."""
+    import pymupdf as fitz
+
+    pdf = None
 
     try:
         pdf = fitz.open(
-            stream=BytesIO(file_content),
+            stream=file_content,
             filetype="pdf"
         )
 
-        extracted_pages = []
-
-        try:
-            for page_number, page in enumerate(pdf, start=1):
-
-                text = page.get_text("text").strip()
-
-                # Use OCR when a page contains no readable text.
-                if not text:
-
-                    logger.info(
-                        "Running OCR on PDF page %s",
-                        page_number
-                    )
-
-                    pix = page.get_pixmap(
-                        matrix=fitz.Matrix(2, 2),
-                        alpha=False
-                    )
-
-                    image = Image.open(
-                        BytesIO(pix.tobytes("png"))
-                    )
-
-                    text = extract_text_using_ocr(
-                        image,
-                        ocr_language
-                    )
-
-                extracted_pages.append({
-                    "page_number": page_number,
-                    "content": text,
-                    "text": text
-                })
-
-        finally:
-            pdf.close()
-
-        return extracted_pages
+        return _extract_pdf_pages(
+            pdf,
+            ocr_language
+        )
 
     except Exception as e:
+        logger.exception("PDF extraction failed")
+
         raise ValueError(
             f"PDF extraction failed: {str(e)}"
         )
+
+    finally:
+        if pdf is not None:
+            pdf.close()
 
 
 # =====================================================
@@ -166,21 +257,28 @@ def extract_image_text(
     ocr_language=DEFAULT_OCR_LANGUAGE
 ):
     """Extract text from JPG and PNG images."""
+    from PIL import Image
+
+    image = None
 
     try:
-        image = Image.open(
-            BytesIO(file_content)
-        )
-
+        image = Image.open(BytesIO(file_content))
         return extract_text_using_ocr(
             image,
             ocr_language
         )
 
+    except ValueError:
+        raise
+
     except Exception as e:
         raise ValueError(
             f"Image OCR failed: {str(e)}"
         )
+
+    finally:
+        if image is not None:
+            image.close()
 
 
 # =====================================================
@@ -193,21 +291,15 @@ def extract_docx_text(
 ):
     """
     Convert DOCX into PDF using LibreOffice.
-
     Extract text separately from every converted PDF page.
-
-    This preserves physical PDF page numbers instead of
-    assigning the entire Word document to page 1.
     """
 
     try:
-
         libreoffice = Path(LIBREOFFICE_PATH)
 
         if not libreoffice.exists():
             raise FileNotFoundError(
-                "LibreOffice was not found at: "
-                f"{LIBREOFFICE_PATH}"
+                f"LibreOffice was not found at: {LIBREOFFICE_PATH}"
             )
 
         with tempfile.TemporaryDirectory(
@@ -217,6 +309,7 @@ def extract_docx_text(
             temp_path = Path(temp_directory)
 
             docx_path = temp_path / "input.docx"
+            pdf_path = temp_path / "input.pdf"
 
             docx_path.write_bytes(file_content)
 
@@ -236,15 +329,15 @@ def extract_docx_text(
                 str(docx_path)
             ]
 
-            result = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=180,
-                check=False
-            )
-
-            pdf_path = temp_path / "input.pdf"
+            with _heavy_process_lock:
+                result = subprocess.run(
+                    command,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    timeout=180,
+                    check=False
+                )
 
             if result.returncode != 0 or not pdf_path.exists():
 
@@ -258,9 +351,7 @@ def extract_docx_text(
                     f"LibreOffice output: {result.stderr}"
                 )
 
-            pdf_content = pdf_path.read_bytes()
-
-            if not pdf_content:
+            if pdf_path.stat().st_size == 0:
                 raise RuntimeError(
                     "LibreOffice generated an empty PDF."
                 )
@@ -269,11 +360,16 @@ def extract_docx_text(
                 "DOCX successfully converted to PDF."
             )
 
-            # Extract every page separately.
-            extracted_pages = extract_pdf_text(
-                pdf_content,
-                ocr_language
-            )
+            # Open the PDF directly instead of reading the
+            # entire converted PDF into another bytes object.
+            import pymupdf as fitz
+
+            with fitz.open(pdf_path) as pdf:
+
+                extracted_pages = _extract_pdf_pages(
+                    pdf,
+                    ocr_language
+                )
 
             logger.info(
                 "Extracted %s pages from DOCX.",
@@ -341,12 +437,7 @@ def extract_document_text(
     filename: str,
     ocr_language=DEFAULT_OCR_LANGUAGE
 ):
-    """
-    Automatically extract text from supported document formats.
-
-    Supported formats:
-        PDF, DOCX, TXT, PNG, JPG, JPEG
-    """
+    """Extract text from supported document formats."""
 
     extension = Path(filename).suffix.lower()
 

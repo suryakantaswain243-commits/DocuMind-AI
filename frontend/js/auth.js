@@ -12,10 +12,6 @@ function showMessage(text, type) {
 }
 
 async function neonAuth(endpoint, data = {}) {
-    if (NEON_AUTH_BASE_URL.includes("PASTE_YOUR")) {
-        throw new Error("Please configure your Neon Auth URL in auth.js first.");
-    }
-
     const response = await fetch(
         `${NEON_AUTH_BASE_URL.replace(/\/$/, "")}/${endpoint}`,
         {

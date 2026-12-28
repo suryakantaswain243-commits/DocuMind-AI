@@ -18,6 +18,12 @@ const dropArea = $("dropArea");
 
 const semanticSearchInput = $("semanticSearchInput");
 const semanticSearchBtn = $("semanticSearchBtn");
+const semanticSearchDocumentSelect = $("semanticSearchDocumentSelect");
+const semanticSearchFilenameFilter = $("semanticSearchFilenameFilter");
+const semanticSearchFileType = $("semanticSearchFileType");
+const semanticSearchSort = $("semanticSearchSort");
+const semanticSearchTopK = $("semanticSearchTopK");
+const semanticSearchClearFilters = $("semanticSearchClearFilters");
 const semanticSearchMessage = $("semanticSearchMessage");
 const semanticSearchResults = $("semanticSearchResults");
 
@@ -30,9 +36,18 @@ const summaryMessage = $("summaryMessage");
 const summaryResult = $("summaryResult");
 
 const processingDocumentList = $("processingDocumentList");
+const processingSearchInput = $("processingSearchInput");
+const processingTypeFilter = $("processingTypeFilter");
+const procProcessedCount = $("procProcessedCount");
+const procTotalPages = $("procTotalPages");
+const procCategoryCount = $("procCategoryCount");
+const procStorageIndexed = $("procStorageIndexed");
+const procHistoryCount = $("procHistoryCount");
 
 const chatForm = $("chatForm");
 const chatDocumentSelect = $("chatDocumentSelect");
+const chatSourceStatus = $("chatSourceStatus");
+const chatSourceStatusText = $("chatSourceStatusText");
 const chatMessages = $("chatMessages");
 const chatQuestionInput = $("chatQuestionInput");
 const sendChatBtn = $("sendChatBtn");
@@ -50,7 +65,7 @@ const AUTH_URL =
     "https://ep-holy-union-bizls9z8.neonauth.c-5.ap-southeast-1.aws.neon.tech/neondb/auth";
 
 const API_BASE = "/api";
-const MAX_FILE_SIZE = 20 * 1024 * 1024;
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 let documents = [];
 let conversations = [];
@@ -89,16 +104,20 @@ async function getAuthToken() {
     });
 
     if (!response.ok) {
+        localStorage.removeItem("userName");
+        window.location.replace("login.html");
         throw new Error(
-            "Login session expired. Please log in again."
+            "Login session expired. Redirecting to login..."
         );
     }
 
     const token = response.headers.get("set-auth-jwt");
 
     if (!token) {
+        localStorage.removeItem("userName");
+        window.location.replace("login.html");
         throw new Error(
-            "Authentication token not found. Please log in again."
+            "Authentication token not found. Redirecting to login..."
         );
     }
 
@@ -216,6 +235,7 @@ async function loadDocuments() {
 
         renderDocuments();
         renderSummarySelector();
+        renderSearchDocumentSelector();
         renderChatDocumentSelector();
         renderProcessingWorkspace();
 
@@ -266,7 +286,9 @@ function renderStatistics() {
 
     if ($("processedDocuments")) {
         $("processedDocuments").textContent =
-            documents.filter(doc => doc.status === "uploaded").length;
+            documents.filter(doc =>
+                doc.status === "processed" || doc.status === "uploaded"
+            ).length;
     }
 
     if ($("summaryCount")) {
@@ -486,7 +508,7 @@ async function uploadFiles(files) {
 
                 showMessage(
                     uploadMessage,
-                    `${file.name} exceeds the 20 MB limit.`,
+                    `${file.name} exceeds the 10 MB limit.`,
                     "error"
                 );
 
@@ -561,31 +583,24 @@ async function uploadFiles(files) {
 async function viewDocument(documentId) {
     try {
         const response = await authenticatedFetch(
-            `${API_BASE}/documents/${documentId}/download`
+            `${API_BASE}/documents/${documentId}/download?format=json`
         );
 
-        if (!response.ok) {
-            throw new Error("Unable to download document.");
+        const data = await getResponseData(response);
+
+        if (!data.download_url) {
+            throw new Error("Download link was not returned.");
         }
 
-        // Follow the signed URL and start the download.
-        const blob = await response.blob();
-        const url = URL.createObjectURL(blob);
-
-        const documentData = documents.find(
-            doc => doc.id === documentId
-        );
-
         const link = document.createElement("a");
-        link.href = url;
-        link.download = documentData?.filename || "document";
+        link.href = data.download_url;
+        link.download = data.filename || "document";
+        link.rel = "noopener";
         link.style.display = "none";
 
         document.body.appendChild(link);
         link.click();
         link.remove();
-
-        setTimeout(() => URL.revokeObjectURL(url), 10000);
 
     } catch (error) {
         showMessage(uploadMessage, error.message, "error");
@@ -830,6 +845,10 @@ async function displayDocumentSummary() {
         }
 
 
+        // Update cached document summary and dashboard statistics immediately.
+        selectedDocument.summary = summary;
+        renderStatistics();
+
         // Display formatted result.
 
         displaySummary(
@@ -897,8 +916,130 @@ if (generateSummaryBtn) {
 // SEMANTIC SEARCH WORKSPACE
 // ==========================================
 
+function renderSearchDocumentSelector() {
+    if (!semanticSearchDocumentSelect) return;
+
+    const previousValue = semanticSearchDocumentSelect.value;
+
+    semanticSearchDocumentSelect.innerHTML = "";
+
+    const allOption = createElement(
+        "option",
+        "",
+        "All Documents"
+    );
+    allOption.value = "";
+    semanticSearchDocumentSelect.appendChild(allOption);
+
+    documents.forEach(doc => {
+        const option = createElement(
+            "option",
+            "",
+            doc.filename || "Untitled document"
+        );
+        option.value = doc.id;
+        semanticSearchDocumentSelect.appendChild(option);
+    });
+
+    if (
+        previousValue &&
+        documents.some(doc => String(doc.id) === previousValue)
+    ) {
+        semanticSearchDocumentSelect.value = previousValue;
+    }
+}
+
+
+function escapeRegExp(value = "") {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+
+function appendHighlightedText(container, text, terms = []) {
+    const sourceText = String(text || "");
+    const cleanTerms = Array.from(
+        new Set(
+            (Array.isArray(terms) ? terms : [])
+                .map(term => String(term || "").trim())
+                .filter(term => term.length > 0)
+        )
+    ).sort((a, b) => b.length - a.length);
+
+    if (!cleanTerms.length) {
+        container.appendChild(document.createTextNode(sourceText));
+        return;
+    }
+
+    const patternParts = cleanTerms.map(term => {
+        const escaped = escapeRegExp(term);
+        return /^[\x00-\x7F]+$/.test(term) ? `\\b${escaped}\\b` : escaped;
+    });
+
+    const regex = new RegExp(`(${patternParts.join("|")})`, "gi");
+    const matcher = new RegExp(`^(?:${patternParts.join("|")})$`, "i");
+
+    const parts = sourceText.split(regex);
+    parts.forEach(part => {
+        if (!part) return;
+        if (matcher.test(part)) {
+            const mark = createElement("mark", "search-highlight", part);
+            container.appendChild(mark);
+        } else {
+            container.appendChild(document.createTextNode(part));
+        }
+    });
+}
+
+
+async function openOriginalDocument(documentId, pageNumber = null, fileType = "") {
+    try {
+        const response = await authenticatedFetch(
+            `${API_BASE}/documents/${documentId}/download?format=json&disposition=inline`
+        );
+
+        const data = await getResponseData(response);
+
+        if (!data.download_url) {
+            throw new Error("Document link was not returned.");
+        }
+
+        const isPdf = String(fileType || "").toUpperCase() === "PDF"
+            || String(data.filename || "").toLowerCase().endsWith(".pdf");
+
+        const targetUrl = (isPdf && pageNumber && Number(pageNumber) > 0)
+            ? `${data.download_url}#page=${Number(pageNumber)}`
+            : data.download_url;
+
+        window.open(targetUrl, "_blank", "noopener,noreferrer");
+
+    } catch (error) {
+        showMessage(semanticSearchMessage, error.message, "error");
+    }
+}
+
+
+function clearSemanticSearchFilters() {
+    if (semanticSearchDocumentSelect) semanticSearchDocumentSelect.value = "";
+    if (semanticSearchFilenameFilter) semanticSearchFilenameFilter.value = "";
+    if (semanticSearchFileType) semanticSearchFileType.value = "all";
+    if (semanticSearchSort) semanticSearchSort.value = "relevance";
+    if (semanticSearchTopK) semanticSearchTopK.value = "5";
+
+    if ((semanticSearchInput?.value.trim() || "").length >= 2) {
+        performSemanticSearch();
+    } else {
+        showMessage(semanticSearchMessage, "Filters cleared.");
+    }
+}
+
+
 async function performSemanticSearch() {
     const query = semanticSearchInput?.value.trim() || "";
+    const documentId = semanticSearchDocumentSelect?.value || null;
+    const filenameFilter = semanticSearchFilenameFilter?.value.trim() || "";
+    const fileType = semanticSearchFileType?.value || "all";
+    const sortBy = semanticSearchSort?.value || "relevance";
+    const topK = Number(semanticSearchTopK?.value) || 5;
 
     if (query.length < 2) {
         showMessage(
@@ -927,6 +1068,21 @@ async function performSemanticSearch() {
     }
 
     try {
+        const payload = {
+            query,
+            top_k: topK,
+            file_type: fileType,
+            sort_by: sortBy
+        };
+
+        if (documentId) {
+            payload.document_id = documentId;
+        }
+
+        if (filenameFilter) {
+            payload.filename_filter = filenameFilter;
+        }
+
         const response = await authenticatedFetch(
             `${API_BASE}/search/`,
             {
@@ -934,10 +1090,7 @@ async function performSemanticSearch() {
                 headers: {
                     "Content-Type": "application/json"
                 },
-                body: JSON.stringify({
-                    query,
-                    top_k: 5
-                })
+                body: JSON.stringify(payload)
             }
         );
 
@@ -967,7 +1120,15 @@ function displaySemanticResults(results) {
     if (!results.length) {
         showMessage(
             semanticSearchMessage,
-            "No relevant document sections found."
+            "No matching document sections found. Try broader keywords or clear filters."
+        );
+
+        semanticSearchResults.appendChild(
+            createElement(
+                "p",
+                "search-empty-note",
+                "No relevant passages matched your query and selected filters."
+            )
         );
 
         return;
@@ -985,37 +1146,104 @@ function displaySemanticResults(results) {
             "search-result-card"
         );
 
+        const header = createElement("div", "search-result-header");
+        const titleGroup = createElement("div", "search-result-title-group");
+
+        const fileTypeLabel = result.file_type || getFileType(result.filename);
+        const fileBadge = createElement(
+            "span",
+            `search-file-badge badge-${fileTypeLabel.toLowerCase()}`,
+            fileTypeLabel
+        );
+
         const title = createElement(
             "h3",
             "",
             result.filename || "Document"
         );
 
-        const metadata = createElement(
-            "p",
-            "search-result-meta",
-            `Page: ${result.page_number ?? "N/A"}`
+        titleGroup.append(fileBadge, title);
+
+        const pageBadge = createElement(
+            "span",
+            "search-page-badge",
+            `Page ${result.page_number ?? "N/A"}`
         );
 
+        header.append(titleGroup, pageBadge);
+
         const similarityValue = Number(result.similarity);
+        const keywordCount = Number(result.keyword_score) || 0;
+
+        const metaParts = [];
+        if (Number.isFinite(similarityValue) && similarityValue > 0) {
+            metaParts.push(`Semantic match: ${(similarityValue * 100).toFixed(1)}%`);
+        }
+        if (keywordCount > 0) {
+            metaParts.push(
+                `${keywordCount} keyword${keywordCount === 1 ? "" : "s"} matched`
+            );
+        }
 
         const similarity = createElement(
             "p",
             "search-result-similarity",
-            `Similarity: ${
-                Number.isFinite(similarityValue)
-                    ? (similarityValue * 100).toFixed(1) + "%"
-                    : "N/A"
-            }`
+            metaParts.length ? metaParts.join(" · ") : "Related passage"
         );
 
-        const content = createElement(
-            "p",
-            "search-result-content",
-            result.content || "No text available."
+        const content = createElement("p", "search-result-content");
+        const matchedTerms = Array.isArray(result.matched_terms)
+            ? result.matched_terms
+            : [];
+        appendHighlightedText(
+            content,
+            result.content || "No text available.",
+            matchedTerms
         );
 
-        card.append(title, metadata, similarity, content);
+        card.append(header, similarity, content);
+
+        if (matchedTerms.length > 0) {
+            const termsRow = createElement("div", "search-matched-terms");
+            termsRow.appendChild(
+                createElement("span", "search-terms-label", "Matched terms:")
+            );
+            matchedTerms.forEach(term => {
+                termsRow.appendChild(
+                    createElement("span", "search-term-chip", term)
+                );
+            });
+            card.appendChild(termsRow);
+        }
+
+        const actions = createElement("div", "search-result-actions");
+
+        const openButton = createElement(
+            "button",
+            "action-button search-open-button",
+            "Open Document ↗"
+        );
+        openButton.type = "button";
+        openButton.addEventListener("click", () => {
+            openOriginalDocument(
+                result.document_id,
+                result.page_number,
+                fileTypeLabel
+            );
+        });
+
+        const downloadButton = createElement(
+            "button",
+            "secondary-button search-download-button",
+            "Download"
+        );
+        downloadButton.type = "button";
+        downloadButton.addEventListener("click", () => {
+            viewDocument(result.document_id);
+        });
+
+        actions.append(openButton, downloadButton);
+        card.appendChild(actions);
 
         semanticSearchResults.appendChild(card);
     });
@@ -1038,6 +1266,37 @@ if (semanticSearchInput) {
     });
 }
 
+if (semanticSearchFilenameFilter) {
+    semanticSearchFilenameFilter.addEventListener("keydown", event => {
+        if (event.key === "Enter") {
+            event.preventDefault();
+            performSemanticSearch();
+        }
+    });
+}
+
+if (semanticSearchClearFilters) {
+    semanticSearchClearFilters.addEventListener(
+        "click",
+        clearSemanticSearchFilters
+    );
+}
+
+[
+    semanticSearchDocumentSelect,
+    semanticSearchFileType,
+    semanticSearchSort,
+    semanticSearchTopK
+].forEach(control => {
+    if (control) {
+        control.addEventListener("change", () => {
+            if ((semanticSearchInput?.value.trim() || "").length >= 2) {
+                performSemanticSearch();
+            }
+        });
+    }
+});
+
 
 // ==========================================
 // DOCUMENT PROCESSING WORKSPACE
@@ -1046,74 +1305,197 @@ if (semanticSearchInput) {
 // This workspace displays the processing information
 // already available through the existing document APIs.
 
+function formatUploadDate(isoString) {
+    if (!isoString) return "";
+    const date = new Date(isoString);
+    if (Number.isNaN(date.getTime())) return "";
+    return date.toLocaleDateString(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric"
+    });
+}
+
+
+function renderProcessingStats() {
+    const processed = documents.filter(
+        doc => doc.status === "processed" || doc.status === "uploaded"
+    ).length;
+
+    const totalPages = documents.reduce(
+        (sum, doc) => sum + (Number(doc.page_count) || 0),
+        0
+    );
+
+    const uniqueCategories = new Set(
+        documents
+            .map(doc => (doc.category || "").trim())
+            .filter(Boolean)
+    ).size;
+
+    const totalBytes = documents.reduce(
+        (sum, doc) => sum + (Number(doc.file_size) || 0),
+        0
+    );
+
+    if (procProcessedCount) procProcessedCount.textContent = processed;
+    if (procTotalPages) procTotalPages.textContent = totalPages;
+    if (procCategoryCount) procCategoryCount.textContent = uniqueCategories;
+    if (procStorageIndexed) procStorageIndexed.textContent = formatSize(totalBytes);
+}
+
+
 function renderProcessingWorkspace() {
     if (!processingDocumentList) return;
 
+    renderProcessingStats();
+
+    const searchTerm = (processingSearchInput?.value || "").trim().toLowerCase();
+    const selectedType = processingTypeFilter?.value || "all";
+
+    const filteredDocs = documents.filter(doc => {
+        const filename = (doc.filename || "").toLowerCase();
+        const matchesSearch = !searchTerm || filename.includes(searchTerm);
+        const ext = filename.split(".").pop();
+        const matchesType =
+            selectedType === "all" ||
+            (selectedType === "image"
+                ? ["png", "jpg", "jpeg"].includes(ext)
+                : ext === selectedType);
+        return matchesSearch && matchesType;
+    });
+
+    if (procHistoryCount) {
+        procHistoryCount.textContent =
+            `${filteredDocs.length} ${filteredDocs.length === 1 ? "file" : "files"}`;
+    }
+
     processingDocumentList.innerHTML = "";
 
-    if (!documents.length) {
-        processingDocumentList.appendChild(
+    if (!filteredDocs.length) {
+        const emptyCard = createElement("div", "processing-empty-card");
+        emptyCard.append(
+            createElement(
+                "strong",
+                "",
+                documents.length
+                    ? "No matching documents"
+                    : "No processed documents yet"
+            ),
             createElement(
                 "p",
-                "empty-state",
-                "No documents are available for processing."
+                "",
+                documents.length
+                    ? "Try adjusting your filename search or file type filter."
+                    : "Upload a document to run text extraction, OCR, and AI indexing."
             )
         );
-
+        processingDocumentList.appendChild(emptyCard);
         return;
     }
 
-    documents.forEach(doc => {
-        const card = createElement(
-            "article",
-            "processing-document-card"
+    filteredDocs.forEach(doc => {
+        const card = createElement("article", "processing-document-card");
+
+        const fileTypeLabel = getFileType(doc.filename);
+
+        // Top row: badge + filename + status/category pills
+        const topRow = createElement("div", "processing-card-top");
+        const titleGroup = createElement("div", "processing-card-title-group");
+
+        const typeBadge = createElement(
+            "span",
+            `search-file-badge badge-${fileTypeLabel.toLowerCase()}`,
+            fileTypeLabel
         );
 
-        const heading = createElement(
-            "h3",
-            "",
-            doc.filename || "Untitled document"
+        const nameWrap = document.createElement("div");
+        nameWrap.appendChild(
+            createElement("h3", "", doc.filename || "Untitled document")
         );
 
-        const details = createElement(
-            "p",
-            "",
-            `Type: ${getFileType(doc.filename)} · ` +
-            `Size: ${formatSize(doc.file_size)} · ` +
-            `Pages: ${doc.page_count ?? "N/A"}`
+        const formattedDate = formatUploadDate(doc.created_at);
+        if (formattedDate) {
+            nameWrap.appendChild(
+                createElement("span", "processing-card-date", `Uploaded ${formattedDate}`)
+            );
+        }
+
+        titleGroup.append(typeBadge, nameWrap);
+
+        const badgesWrap = createElement("div", "processing-card-badges");
+        const statusValue = String(doc.status || "processed").toLowerCase();
+        const statusLabel = statusValue === "uploaded"
+            ? "Processed"
+            : statusValue.charAt(0).toUpperCase() + statusValue.slice(1);
+
+        const statusPill = createElement(
+            "span",
+            `processing-status-pill ${statusValue === "processing" ? "processing" : ""}`,
+            `● ${statusLabel}`
         );
 
-        const status = createElement(
-            "p",
-            "processing-status",
-            `Status: ${doc.status || "Unknown"}`
+        const categoryPill = createElement(
+            "span",
+            "processing-category-pill",
+            doc.category || "Uncategorized"
         );
 
-        const category = createElement(
-            "p",
-            "",
-            `Category: ${doc.category || "Uncategorized"}`
+        badgesWrap.append(statusPill, categoryPill);
+        topRow.append(titleGroup, badgesWrap);
+
+        // Metadata chips
+        const metaRow = createElement("div", "processing-meta-chips");
+        metaRow.append(
+            createElement("span", "processing-meta-chip", `Size: ${formatSize(doc.file_size)}`),
+            createElement("span", "processing-meta-chip", `Pages: ${doc.page_count ?? "N/A"}`),
+            createElement(
+                "span",
+                "processing-meta-chip",
+                doc.summary ? "Summary Ready" : "No Summary"
+            )
         );
+
+        // Action row
+        const actionsRow = createElement("div", "processing-card-actions");
 
         const viewButton = createElement(
             "button",
             "action-button",
-            "View Processing Details"
+            "View Extracted Text"
         );
-
         viewButton.type = "button";
 
-        const detailsContainer = createElement(
-            "div",
-            "processing-details"
+        const openButton = createElement(
+            "button",
+            "search-download-button",
+            "Open Document ↗"
         );
+        openButton.type = "button";
+        openButton.addEventListener("click", () => {
+            openOriginalDocument(doc.id, 1, fileTypeLabel);
+        });
 
+        const downloadButton = createElement(
+            "button",
+            "search-download-button",
+            "Download"
+        );
+        downloadButton.type = "button";
+        downloadButton.addEventListener("click", () => {
+            viewDocument(doc.id);
+        });
+
+        actionsRow.append(viewButton, openButton, downloadButton);
+
+        // Expandable extracted text drawer
+        const detailsContainer = createElement("div", "processing-details");
         detailsContainer.hidden = true;
 
         viewButton.addEventListener("click", async () => {
             if (!detailsContainer.hidden) {
                 detailsContainer.hidden = true;
-                viewButton.textContent = "View Processing Details";
+                viewButton.textContent = "View Extracted Text";
                 return;
             }
 
@@ -1126,68 +1508,99 @@ function renderProcessingWorkspace() {
                 );
 
                 const data = await getResponseData(response);
-
-                const documentDetails =
-                    data.document || data;
+                const documentDetails = data.document || data;
+                const rawText = documentDetails.extracted_text || "";
+                const wordCount = rawText.trim()
+                    ? rawText.trim().split(/\s+/).length
+                    : 0;
 
                 detailsContainer.innerHTML = "";
 
-                const extractedHeading = createElement(
-                    "h4",
-                    "",
-                    "Extracted Document Content"
+                const drawerHeader = createElement("div", "processing-details-header");
+                drawerHeader.appendChild(
+                    createElement("h4", "", "Extracted Document Content")
                 );
+
+                const toolsWrap = createElement("div", "processing-details-tools");
+                toolsWrap.appendChild(
+                    createElement(
+                        "span",
+                        "processing-details-stats",
+                        `${wordCount.toLocaleString()} words · ${rawText.length.toLocaleString()} chars`
+                    )
+                );
+
+                if (rawText) {
+                    const copyBtn = createElement("button", "search-download-button", "Copy Text");
+                    copyBtn.type = "button";
+                    copyBtn.addEventListener("click", async () => {
+                        try {
+                            await navigator.clipboard.writeText(rawText);
+                            copyBtn.textContent = "Copied!";
+                            setTimeout(() => { copyBtn.textContent = "Copy Text"; }, 1600);
+                        } catch {
+                            copyBtn.textContent = "Copy failed";
+                        }
+                    });
+                    toolsWrap.appendChild(copyBtn);
+                }
+
+                drawerHeader.appendChild(toolsWrap);
 
                 const extractedText = createElement(
                     "pre",
                     "extracted-document-text",
-                    documentDetails.extracted_text ||
-                    "No extracted text is available."
+                    rawText || "No extracted text is available."
                 );
 
-                detailsContainer.append(
-                    extractedHeading,
-                    extractedText
-                );
-
+                detailsContainer.append(drawerHeader, extractedText);
                 detailsContainer.hidden = false;
-
-                viewButton.textContent = "Hide Processing Details";
+                viewButton.textContent = "Hide Extracted Text";
 
             } catch (error) {
                 detailsContainer.innerHTML = "";
-
                 detailsContainer.appendChild(
-                    createElement(
-                        "p",
-                        "error-message",
-                        error.message
-                    )
+                    createElement("p", "error-message", error.message)
                 );
-
                 detailsContainer.hidden = false;
-                viewButton.textContent = "Hide Processing Details";
+                viewButton.textContent = "Hide Extracted Text";
 
             } finally {
                 viewButton.disabled = false;
             }
         });
 
-        card.append(
-            heading,
-            details,
-            status,
-            category,
-            viewButton,
-            detailsContainer
-        );
-
+        card.append(topRow, metaRow, actionsRow, detailsContainer);
         processingDocumentList.appendChild(card);
     });
+}
+
+if (processingSearchInput) {
+    processingSearchInput.addEventListener("input", renderProcessingWorkspace);
+}
+
+if (processingTypeFilter) {
+    processingTypeFilter.addEventListener("change", renderProcessingWorkspace);
 }
 // ------------------------------------------
 // POPULATE CHAT DOCUMENT SELECTOR
 // ------------------------------------------
+
+function updateChatSourceStatus() {
+    if (!chatSourceStatus || !chatSourceStatusText || !chatDocumentSelect) return;
+
+    const selectedId = chatDocumentSelect.value;
+    const selectedDoc = documents.find(doc => String(doc.id) === String(selectedId));
+
+    if (selectedDoc) {
+        chatSourceStatus.classList.add("ready");
+        chatSourceStatusText.textContent = `Ready · ${selectedDoc.filename}`;
+    } else {
+        chatSourceStatus.classList.remove("ready");
+        chatSourceStatusText.textContent = "Select a document";
+    }
+}
+
 
 function renderChatDocumentSelector() {
     if (!chatDocumentSelect) return;
@@ -1223,6 +1636,12 @@ function renderChatDocumentSelector() {
     ) {
         chatDocumentSelect.value = previousValue;
     }
+
+    updateChatSourceStatus();
+}
+
+if (chatDocumentSelect) {
+    chatDocumentSelect.addEventListener("change", updateChatSourceStatus);
 }
 
 // ==========================================
@@ -1568,19 +1987,40 @@ function addChatMessage(role, content, sources = []) {
         const sourceTitle = createElement(
             "h4",
             "",
-            "Sources from your documents"
+            "Sources cited"
         );
 
-        sourceContainer.appendChild(sourceTitle);
+        const chipsWrap = createElement("div", "chat-source-chips");
+
+        sourceContainer.append(sourceTitle, chipsWrap);
+
+        const seenSources = new Set();
 
         sources.forEach(source => {
-            const sourceText = createElement(
-                "p",
-                "",
-                `${source.filename || "Document"} · Page ${source.page_number ?? "N/A"}`
-            );
+            const pageLabel = `Page ${source.page_number ?? "N/A"}`;
+            const key = `${source.document_id || source.filename}:${pageLabel}`;
+            if (seenSources.has(key)) return;
+            seenSources.add(key);
 
-            sourceContainer.appendChild(sourceText);
+            const chip = createElement(
+                "button",
+                "chat-source-chip",
+                `${source.filename || "Document"} · ${pageLabel}`
+            );
+            chip.type = "button";
+            chip.title = "Open document at this page";
+
+            if (source.document_id) {
+                chip.addEventListener("click", () => {
+                    openOriginalDocument(
+                        source.document_id,
+                        source.page_number,
+                        getFileType(source.filename)
+                    );
+                });
+            }
+
+            chipsWrap.appendChild(chip);
         });
 
         messageContainer.appendChild(sourceContainer);
@@ -1656,9 +2096,6 @@ async function sendChatMessage(question) {
                 ? data.answer.trim()
                 : "";
 
-        console.log("CHAT API RESPONSE:", data);
-        console.log("AI ANSWER:", answer);
-
         if (!answer) {
             console.error(
                 "AI returned an empty answer. Check backend logs."
@@ -1673,6 +2110,7 @@ async function sendChatMessage(question) {
 
         if (chatQuestionInput) {
             chatQuestionInput.value = "";
+            chatQuestionInput.style.height = "auto";
         }
 
         showMessage(chatMessageStatus, "");
@@ -1715,6 +2153,45 @@ if (chatForm) {
         );
     });
 }
+
+// Enter to send, Shift+Enter for new line, and auto-grow composer.
+if (chatQuestionInput) {
+    chatQuestionInput.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
+            sendChatMessage(chatQuestionInput.value || "");
+        }
+    });
+
+    chatQuestionInput.addEventListener("input", () => {
+        chatQuestionInput.style.height = "auto";
+        chatQuestionInput.style.height =
+            `${Math.min(chatQuestionInput.scrollHeight, 140)}px`;
+    });
+}
+
+// Quick-prompt starter chips in the assistant empty state.
+document.addEventListener("click", event => {
+    const chip = event.target.closest(".assistant-prompt-chip");
+    if (!chip || isChatLoading) return;
+
+    const promptText = chip.dataset.prompt || "";
+    if (!promptText || !chatQuestionInput) return;
+
+    chatQuestionInput.value = promptText;
+    chatQuestionInput.dispatchEvent(new Event("input"));
+    chatQuestionInput.focus();
+
+    if (chatDocumentSelect?.value) {
+        sendChatMessage(promptText);
+    } else {
+        showMessage(
+            chatMessageStatus,
+            "Select a document in Knowledge Source above, then click Send.",
+            "error"
+        );
+    }
+});
 
 
 // ------------------------------------------

@@ -17,6 +17,10 @@ __pycache__/
 # Logs
 *.log
 
+# Large ONNX artifacts (exceed GitHub 100 MB limit; use LFS/release/build step)
+onnx-e5/*.onnx
+onnx-e5/tokenizer.json
+
 # OS
 .DS_Store
 Thumbs.db

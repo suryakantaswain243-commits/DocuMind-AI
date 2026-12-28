@@ -5,7 +5,7 @@ import math
 from collections import Counter
 from difflib import SequenceMatcher
 import os
-from groq import Groq
+import threading
 from dotenv import load_dotenv
 
 
@@ -33,7 +33,7 @@ SUMMARY_SETTINGS = {
     "detailed": {
         "min_words": 450,
         "max_words": 550,
-        "max_sentences": 3
+        "max_sentences": 40
     }
 }
 
@@ -1036,6 +1036,45 @@ GROQ_MODEL = os.getenv(
     "openai/gpt-oss-20b"
 )
 
+_groq_client = None
+_groq_client_key = None
+_groq_lock = threading.Lock()
+
+
+def _get_groq_client(api_key: str):
+    global _groq_client, _groq_client_key
+
+    if _groq_client is None or _groq_client_key != api_key:
+        with _groq_lock:
+            if _groq_client is None or _groq_client_key != api_key:
+                from groq import Groq
+
+                _groq_client = Groq(api_key=api_key)
+                _groq_client_key = api_key
+
+    return _groq_client
+
+
+def _clean_answer_formatting(text: str) -> str:
+    """
+    Remove stray Markdown bold/italic asterisks and horizontal divider lines
+    that LLMs occasionally emit despite prompt instructions.
+    """
+    if not text:
+        return ""
+
+    # Remove horizontal rule lines (---, ***, ___)
+    text = re.sub(r"^[ \t]*([-*_]){3,}[ \t]*$", "", text, flags=re.MULTILINE)
+    # Remove bold/italic markers: **text** / __text__ / *text*
+    text = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", text)
+    text = re.sub(r"__([^_\n]+)__", r"\1", text)
+    text = re.sub(r"(?<!\w)\*([^*\s][^*\n]*?)\*(?!\w)", r"\1", text)
+    # Convert leading markdown star bullets ("* item") to clean dash bullets
+    text = re.sub(r"^([ \t]*)\*[ \t]+", r"\1- ", text, flags=re.MULTILINE)
+    # Collapse excessive blank lines
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
 
 def generate_answer(
     question: str,
@@ -1059,7 +1098,7 @@ def generate_answer(
         raise ValueError("Groq API key is not configured.")
 
     try:
-        client = Groq(api_key=api_key)
+        client = _get_groq_client(api_key)
 
         messages = [
             {
@@ -1070,6 +1109,9 @@ def generate_answer(
 
     "1. DOCUMENT UNDERSTANDING AND ACCURACY: "
     "Answer questions using the supplied document context. "
+    "Cite page numbers (for example, 'Page 6') whenever available. "
+    "Clearly distinguish facts found in the document from general "
+    "knowledge explanations or suggestions. "
     "Explain technical concepts in simple, understandable English. "
     "You may use general knowledge to explain concepts, "
     "but never use it to invent facts about the document. "
@@ -1121,7 +1163,7 @@ def generate_answer(
         ]
 
         if conversation_history:
-            for item in conversation_history[-2:]:
+            for item in conversation_history[-6:]:
                 role = item.get("role")
                 content = item.get("content")
 
@@ -1132,7 +1174,7 @@ def generate_answer(
                 ):
                     messages.append({
                         "role": role,
-                        "content": content[:800]
+                        "content": content[:600]
                     })
 
         user_prompt = (
@@ -1148,19 +1190,23 @@ def generate_answer(
             "content": user_prompt
         })
 
-        response = client.chat.completions.create(
-            model=GROQ_MODEL,
-            messages=messages,
-            max_completion_tokens=1200,
-            temperature=0.2
-        )
+        completion_kwargs = {
+            "model": GROQ_MODEL,
+            "messages": messages,
+            "max_completion_tokens": 1800,
+            "temperature": 0.2,
+        }
+        if "gpt-oss" in GROQ_MODEL:
+            completion_kwargs["reasoning_effort"] = "low"
+
+        response = client.chat.completions.create(**completion_kwargs)
 
         answer = response.choices[0].message.content
 
         if not answer or not answer.strip():
             raise ValueError("Groq returned an empty response.")
 
-        answer = answer.strip()
+        answer = _clean_answer_formatting(answer)
 
         logger.info(
             "Groq document answer generated. Words: %s",
@@ -1171,6 +1217,12 @@ def generate_answer(
 
     except Exception as exc:
         logger.exception("Groq answer generation failed.")
+        err_text = str(exc).lower()
+        if "429" in err_text or "rate limit" in err_text:
+            raise ValueError(
+                "The AI assistant is temporarily busy (rate limit reached). "
+                "Please wait a few seconds and try again."
+            ) from exc
         raise ValueError(
             "Unable to generate an answer right now. "
             "Please try again later."

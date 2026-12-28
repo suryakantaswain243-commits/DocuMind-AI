@@ -22,6 +22,7 @@ from backend.auth import get_current_user
 from backend.database import get_db
 
 from backend.models import (
+    UserProfile,
     Document,
     DocumentChunk,
     DocumentSummary,
@@ -55,7 +56,7 @@ router = APIRouter(
 
 logger = logging.getLogger(__name__)
 
-MAX_FILE_SIZE = 20 * 1024 * 1024
+MAX_FILE_SIZE = 10 * 1024 * 1024
 
 ALLOWED_EXTENSIONS = {
     ".pdf",
@@ -65,6 +66,33 @@ ALLOWED_EXTENSIONS = {
     ".jpg",
     ".jpeg"
 }
+
+ALLOWED_MIME_TYPES = {
+    ".pdf": {"application/pdf", "application/octet-stream"},
+    ".docx": {
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/zip",
+        "application/octet-stream"
+    },
+    ".txt": {"text/plain", "text/csv", "application/octet-stream"},
+    ".png": {"image/png", "application/octet-stream"},
+    ".jpg": {"image/jpeg", "image/jpg", "application/octet-stream"},
+    ".jpeg": {"image/jpeg", "image/jpg", "application/octet-stream"},
+}
+
+
+def ensure_user_profile(db: Session, user_id: str):
+    """Ensure the authenticated user exists in user_profiles."""
+    profile = (
+        db.query(UserProfile)
+        .filter(UserProfile.auth_user_id == user_id)
+        .first()
+    )
+    if not profile:
+        profile = UserProfile(auth_user_id=user_id)
+        db.add(profile)
+        db.flush()
+    return profile
 
 
 # =====================================================
@@ -223,9 +251,18 @@ async def upload_document(
             detail="Unsupported file type."
         )
 
+    content_type = (file.content_type or "application/octet-stream").split(";")[0].strip().lower()
+    allowed_mimes = ALLOWED_MIME_TYPES.get(extension, set())
+
+    if content_type not in allowed_mimes:
+
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid MIME type ({content_type}) for {extension} file."
+        )
+
     storage_key = None
     upload_started = time.perf_counter()
-    stage_timings = {}
     try:
 
         # -------------------------------------------------
@@ -245,7 +282,7 @@ async def upload_document(
 
             raise HTTPException(
                 status_code=413,
-                detail="File size exceeds the maximum allowed limit of 20 MB."
+                detail="File size exceeds the maximum allowed limit of 10 MB."
             )
 
         logger.info(
@@ -322,8 +359,12 @@ async def upload_document(
         upload_file(
             file_content,
             storage_key,
-            file.content_type or "application/octet-stream"
+            content_type
         )
+
+        file_size_bytes = len(file_content)
+        # Release uploaded file bytes before chunking/embedding.
+        del file_content
 
         # -------------------------------------------------
         # 5. CREATE DOCUMENT RECORD
@@ -331,32 +372,115 @@ async def upload_document(
 
         logger.info("Upload stage 4: Creating document record.")
 
+        ensure_user_profile(db, current_user["user_id"])
+
         document = Document(
             owner_auth_id=current_user["user_id"],
             original_filename=filename,
             storage_key=storage_key,
-            content_type=(
-                file.content_type or "application/octet-stream"
-            ),
-            file_size=len(file_content),
+            content_type=content_type,
+            file_size=file_size_bytes,
             page_count=len(extracted_pages),
-            status="uploaded",
+            status="processing",
             category=category
         )
 
         db.add(document)
         db.flush()
 
+        
         # -------------------------------------------------
-        # 6. CREATE DOCUMENT CHUNKS
+        # 6. CREATE DOCUMENT CHUNKS AND PROCESS IN BATCHES
         # -------------------------------------------------
 
-        logger.info("Upload stage 5: Creating document chunks.")
+        logger.info(
+            "Upload stage 5: Creating document chunks in small batches."
+        )
 
-        created_chunks = []
-        chunk_texts = []
+        EMBEDDING_BATCH_SIZE = 2
+
+        pending_chunks = []
 
         chunk_index = 0
+        total_chunks = 0
+        embedded_chunks = 0
+
+        def save_embedding_batch(batch_chunks):
+
+            nonlocal embedded_chunks
+
+            if not batch_chunks:
+                return
+
+            # Save chunk records and generate their database IDs.
+            db.flush()
+
+            batch_texts = [
+                chunk.content
+                for chunk in batch_chunks
+            ]
+
+            # Generate embeddings only for this small batch.
+            embeddings = generate_embeddings(batch_texts)
+
+            if len(embeddings) != len(batch_chunks):
+                raise ValueError(
+                    "Embedding count does not match document chunk count."
+                )
+
+            embedding_records = []
+
+            for chunk, embedding in zip(batch_chunks, embeddings):
+
+                if len(embedding) != 384:
+                    raise ValueError(
+                        "Invalid embedding dimension. Expected 384."
+                    )
+
+                vector_string = (
+                    "["
+                    + ",".join(str(value) for value in embedding)
+                    + "]"
+                )
+
+                embedding_records.append({
+                    "document_id": str(document.id),
+                    "chunk_id": str(chunk.id),
+                    "embedding": vector_string
+                })
+
+            # Insert only the current batch.
+            db.execute(
+                text("""
+                    INSERT INTO document_embeddings (
+                        document_id,
+                        chunk_id,
+                        embedding
+                    )
+                    VALUES (
+                        :document_id,
+                        :chunk_id,
+                        CAST(:embedding AS vector)
+                    )
+                """),
+                embedding_records
+            )
+
+            embedded_chunks += len(batch_chunks)
+
+            logger.info(
+                "Saved embedding batch. Progress: %s chunks.",
+                embedded_chunks
+            )
+
+            # Release temporary batch references.
+            del batch_texts
+            del embeddings
+            del embedding_records
+
+        # -------------------------------------------------
+        # 7. CREATE CHUNKS AND GENERATE EMBEDDINGS
+        # -------------------------------------------------
 
         for page_index, page in enumerate(extracted_pages):
 
@@ -383,83 +507,39 @@ async def upload_document(
 
                 db.add(chunk)
 
-                created_chunks.append(chunk)
-                chunk_texts.append(chunk_content)
+                pending_chunks.append(chunk)
 
                 chunk_index += 1
+                total_chunks += 1
 
-        db.flush()
+                # Process each batch immediately.
+                if len(pending_chunks) >= EMBEDDING_BATCH_SIZE:
+
+                    save_embedding_batch(pending_chunks)
+
+                    pending_chunks.clear()
+
+        # Process the remaining chunks.
+        if pending_chunks:
+
+            save_embedding_batch(pending_chunks)
+
+            pending_chunks.clear()
 
         logger.info(
-            "Created %s document chunks.",
-            len(created_chunks)
+            "Document chunk processing completed. "
+            "Total chunks: %s | Embedded chunks: %s",
+            total_chunks,
+            embedded_chunks
         )
 
-        # -------------------------------------------------
-        # 7. GENERATE EMBEDDINGS
-        # -------------------------------------------------
-
-        if chunk_texts:
-
-            logger.info("Upload stage 6: Generating embeddings.")
-
-            embeddings = generate_embeddings(chunk_texts)
-
-            if len(embeddings) != len(created_chunks):
-
-                raise ValueError(
-                    "Embedding count does not match document chunk count."
-                )
-
-            # -------------------------------------------------
-            # 8. SAVE EMBEDDINGS
-            # -------------------------------------------------
-
-            logger.info("Upload stage 7: Saving embeddings.")
-
-            embedding_records = []
-
-            for chunk, embedding in zip(
-                created_chunks,
-                embeddings
-            ):
-
-                if len(embedding) != 384:
-
-                    raise ValueError(
-                        "Invalid embedding dimension. Expected 384."
-                    )
-
-                vector_string = (
-                    "["
-                    + ",".join(str(value) for value in embedding)
-                    + "]"
-                )
-
-                embedding_records.append({
-                    "document_id": str(document.id),
-                    "chunk_id": str(chunk.id),
-                    "embedding": vector_string
-                })
-
-            db.execute(
-                text("""
-                    INSERT INTO document_embeddings (
-                        document_id,
-                        chunk_id,
-                        embedding
-                    )
-                    VALUES (
-                        :document_id,
-                        :chunk_id,
-                        CAST(:embedding AS vector)
-                    )
-                """),
-                embedding_records
+        if total_chunks != embedded_chunks:
+            raise ValueError(
+                "Not all document chunks received embeddings."
             )
 
         # -------------------------------------------------
-        # 9. SAVE INITIAL SUMMARY
+        # 8. SAVE INITIAL SUMMARY & PROCESSING HISTORY
         # -------------------------------------------------
 
         db.add(
@@ -469,11 +549,32 @@ async def upload_document(
             )
         )
 
+        document.status = "processed"
+        elapsed_ms = round((time.perf_counter() - upload_started) * 1000, 1)
+
+        from datetime import datetime, timezone
+
+        db.add(
+            ProcessingHistory(
+                document_id=document.id,
+                task_type="upload_and_index",
+                status="completed",
+                details={
+                    "pages": len(extracted_pages),
+                    "total_chunks": total_chunks,
+                    "embedded_chunks": embedded_chunks,
+                    "category": category,
+                    "duration_ms": elapsed_ms
+                },
+                completed_at=datetime.now(timezone.utc)
+            )
+        )
+
         # -------------------------------------------------
-        # 10. COMMIT TRANSACTION
+        # 9. COMMIT TRANSACTION
         # -------------------------------------------------
 
-        logger.info("Upload stage 8: Committing database records.")
+        logger.info("Upload stage 6: Committing database records.")
 
         db.commit()
         db.refresh(document)
@@ -493,8 +594,8 @@ async def upload_document(
                 "category": document.category,
                 "status": document.status,
                 "summary": summary,
-                "total_chunks": len(created_chunks),
-                "embedded_chunks": len(created_chunks)
+                "total_chunks": total_chunks,
+                "embedded_chunks": embedded_chunks
             }
         }
 
@@ -544,8 +645,12 @@ def get_documents(
     db: Session = Depends(get_db)
 ):
 
-    documents = (
-        db.query(Document)
+    rows = (
+        db.query(Document, DocumentSummary.summary_text)
+        .outerjoin(
+            DocumentSummary,
+            DocumentSummary.document_id == Document.id
+        )
         .filter(
             Document.owner_auth_id == current_user["user_id"]
         )
@@ -553,19 +658,8 @@ def get_documents(
         .all()
     )
 
-    results = []
-
-    for document in documents:
-
-        document_summary = (
-            db.query(DocumentSummary)
-            .filter(
-                DocumentSummary.document_id == document.id
-            )
-            .first()
-        )
-
-        results.append({
+    results = [
+        {
             "id": str(document.id),
             "filename": document.original_filename,
             "file_size": document.file_size,
@@ -573,15 +667,14 @@ def get_documents(
             "page_count": document.page_count,
             "category": document.category,
             "status": document.status,
-            "summary": (
-                document_summary.summary_text
-                if document_summary else None
-            ),
+            "summary": summary_text,
             "created_at": (
                 document.created_at.isoformat()
                 if document.created_at else None
             )
-        })
+        }
+        for document, summary_text in rows
+    ]
 
     return {
         "message": "Documents retrieved successfully",
@@ -731,6 +824,8 @@ def generate_document_summary(
 @router.get("/{document_id}/download")
 def download_document(
     document_id: uuid.UUID,
+    format: Literal["redirect", "json"] = "redirect",
+    disposition: Literal["attachment", "inline"] = "attachment",
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -762,8 +857,17 @@ def download_document(
 
         download_url = generate_download_url(
             document.storage_key,
-            document.original_filename
+            document.original_filename,
+            disposition=disposition
         )
+
+        if format == "json":
+            return {
+                "document_id": str(document.id),
+                "filename": document.original_filename,
+                "content_type": document.content_type,
+                "download_url": download_url
+            }
 
         return RedirectResponse(
             url=download_url,

@@ -306,12 +306,12 @@
 
             <div>
                 <span>Maximum file size</span>
-                <strong>20 MB per file</strong>
+                <strong>10 MB per file</strong>
             </div>
         </div>
 
         <p>
-            Files exceeding 20 MB or using unsupported formats
+            Files exceeding 10 MB or using unsupported formats
             cannot be uploaded.
         </p>
     </div>
@@ -556,14 +556,14 @@
 
                         <h2>Search Your Knowledge Base</h2>
 
-                        <p>Enter a question or describe the information you need.</p>
+                        <p>Enter a natural-language question or keywords to search by meaning and relevance.</p>
 
                         <div class="search-container">
 
                             <input
                                 type="search"
                                 id="semanticSearchInput"
-                                placeholder="Example: What is this research paper about?"
+                                placeholder="Example: How does the system detect objects or what are its limitations?"
                             >
 
                             <button
@@ -573,6 +573,67 @@
                             >
                                 Search
                             </button>
+
+                        </div>
+
+                        <div class="search-filters-grid">
+
+                            <div class="search-filter-field">
+                                <label for="semanticSearchDocumentSelect">Selected Document</label>
+                                <select id="semanticSearchDocumentSelect">
+                                    <option value="">All Documents</option>
+                                </select>
+                            </div>
+
+                            <div class="search-filter-field">
+                                <label for="semanticSearchFilenameFilter">Document Name</label>
+                                <input
+                                    type="search"
+                                    id="semanticSearchFilenameFilter"
+                                    placeholder="Filter by name..."
+                                >
+                            </div>
+
+                            <div class="search-filter-field">
+                                <label for="semanticSearchFileType">File Type</label>
+                                <select id="semanticSearchFileType">
+                                    <option value="all">All file types</option>
+                                    <option value="pdf">PDF</option>
+                                    <option value="docx">DOCX</option>
+                                    <option value="txt">TXT</option>
+                                    <option value="image">Images</option>
+                                </select>
+                            </div>
+
+                            <div class="search-filter-field">
+                                <label for="semanticSearchSort">Sort By</label>
+                                <select id="semanticSearchSort">
+                                    <option value="relevance">Relevance (Hybrid)</option>
+                                    <option value="similarity">Semantic Similarity</option>
+                                    <option value="keywords">Keyword Matches</option>
+                                    <option value="page">Page Number</option>
+                                </select>
+                            </div>
+
+                            <div class="search-filter-field">
+                                <label for="semanticSearchTopK">Max Results</label>
+                                <select id="semanticSearchTopK">
+                                    <option value="5" selected>5 results</option>
+                                    <option value="10">10 results</option>
+                                    <option value="15">15 results</option>
+                                    <option value="20">20 results</option>
+                                </select>
+                            </div>
+
+                            <div class="search-filter-field search-filter-actions">
+                                <button
+                                    type="button"
+                                    id="semanticSearchClearFilters"
+                                    class="secondary-button"
+                                >
+                                    Clear Filters
+                                </button>
+                            </div>
 
                         </div>
 
@@ -605,49 +666,137 @@
             <section class="view-panel" id="processingView"
                      data-view="processing" hidden>
 
-                <div class="workspace-heading">
+                <div class="workspace-heading processing-workspace-heading">
 
                     <button class="back-button" data-navigate="dashboard">
                         ← Back to Dashboard
                     </button>
 
-                    <p class="eyebrow">DOCUMENT INTELLIGENCE</p>
-                    <h1>Document Processing</h1>
-                    <p class="subtitle">
-                        View extraction, OCR and AI processing results.
-                    </p>
-
-                </div>
-
-
-                <section class="feature-workspace">
-
-                    <div class="feature-panel">
-
-                        <h2>Processing Overview</h2>
-
-                        <p>
-                            When you upload a document, DocuMind AI automatically
-                            extracts its content and performs the available
-                            document analysis.
-                        </p>
+                    <div class="processing-heading-row">
+                        <div>
+                            <p class="eyebrow">DOCUMENT INTELLIGENCE</p>
+                            <h1>Document Processing</h1>
+                            <p class="subtitle">
+                                Monitor text extraction, OCR, categorization, and indexed document content.
+                            </p>
+                        </div>
 
                         <button type="button" class="primary-button"
                                 data-navigate="upload">
                             + Upload Document
                         </button>
-
                     </div>
 
+                </div>
 
-                    <div class="feature-panel">
+                <!-- LIVE PROCESSING KPI CARDS -->
+                <div class="processing-kpi-grid">
 
-                        <h2>Processing History</h2>
+                    <article class="processing-kpi-card">
+                        <span class="processing-kpi-icon purple">✓</span>
+                        <div>
+                            <small>Processed Files</small>
+                            <strong id="procProcessedCount">0</strong>
+                        </div>
+                    </article>
 
-                        <div id="processingDocumentList">
-                            <p>Your document processing information will appear here.</p>
+                    <article class="processing-kpi-card">
+                        <span class="processing-kpi-icon blue">▤</span>
+                        <div>
+                            <small>Total Pages</small>
+                            <strong id="procTotalPages">0</strong>
+                        </div>
+                    </article>
+
+                    <article class="processing-kpi-card">
+                        <span class="processing-kpi-icon orange">◈</span>
+                        <div>
+                            <small>Categories</small>
+                            <strong id="procCategoryCount">0</strong>
+                        </div>
+                    </article>
+
+                    <article class="processing-kpi-card">
+                        <span class="processing-kpi-icon green">↑</span>
+                        <div>
+                            <small>Storage Indexed</small>
+                            <strong id="procStorageIndexed">0 MB</strong>
+                        </div>
+                    </article>
+
+                </div>
+
+                <!-- PROCESSING PIPELINE OVERVIEW -->
+                <section class="processing-pipeline-card">
+
+                    <div class="processing-pipeline-header">
+                        <h2>Automated Processing Pipeline</h2>
+                        <span class="processing-pipeline-badge">ONNX CPU · Max 10 MB</span>
+                    </div>
+
+                    <div class="processing-steps">
+                        <div class="processing-step">
+                            <span class="processing-step-num">01</span>
+                            <div>
+                                <strong>Validate &amp; Store</strong>
+                                <small>Extension, MIME &amp; S3 upload</small>
+                            </div>
+                        </div>
+                        <span class="processing-step-arrow" aria-hidden="true">→</span>
+                        <div class="processing-step">
+                            <span class="processing-step-num">02</span>
+                            <div>
+                                <strong>Extract &amp; OCR</strong>
+                                <small>PyMuPDF, LibreOffice &amp; Tesseract</small>
+                            </div>
+                        </div>
+                        <span class="processing-step-arrow" aria-hidden="true">→</span>
+                        <div class="processing-step">
+                            <span class="processing-step-num">03</span>
+                            <div>
+                                <strong>Chunk &amp; Embed</strong>
+                                <small>E5 384-dim vectors in PostgreSQL</small>
+                            </div>
+                        </div>
+                        <span class="processing-step-arrow" aria-hidden="true">→</span>
+                        <div class="processing-step">
+                            <span class="processing-step-num">04</span>
+                            <div>
+                                <strong>Summarize &amp; Ready</strong>
+                                <small>Extractive summary &amp; category</small>
+                            </div>
+                        </div>
+                    </div>
+
+                </section>
+
+                <!-- PROCESSING HISTORY -->
+                <section class="processing-history-card">
+
+                    <div class="processing-history-toolbar">
+                        <div class="processing-history-title">
+                            <h2>Processing History</h2>
+                            <span class="document-count" id="procHistoryCount">0 files</span>
                         </div>
 
+                        <div class="processing-history-filters">
+                            <input
+                                type="search"
+                                id="processingSearchInput"
+                                placeholder="Filter by filename..."
+                            >
+                            <select id="processingTypeFilter">
+                                <option value="all">All file types</option>
+                                <option value="pdf">PDF</option>
+                                <option value="docx">DOCX</option>
+                                <option value="txt">TXT</option>
+                                <option value="image">Images</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div id="processingDocumentList" class="processing-document-list">
+                        <p class="empty-state">Your document processing information will appear here.</p>
                     </div>
 
                 </section>
@@ -662,42 +811,58 @@
             <section class="view-panel" id="assistantView"
                      data-view="assistant" hidden>
 
-                <div class="workspace-heading">
+                <div class="workspace-heading assistant-workspace-heading">
 
                     <button class="back-button" data-navigate="dashboard">
                         ← Back to Dashboard
                     </button>
 
-                    <p class="eyebrow">YOUR AI KNOWLEDGE ASSISTANT</p>
-                    <h1>AI Document Assistant</h1>
-                    <p class="subtitle">
-                        Ask questions and get answers based on your uploaded documents.
-                    </p>
+                    <div class="assistant-heading-row">
+                        <div>
+                            <p class="eyebrow">YOUR AI KNOWLEDGE ASSISTANT</p>
+                            <h1>AI Document Assistant</h1>
+                            <p class="subtitle">
+                                Ask questions in plain English and get cited answers from your documents.
+                            </p>
+                        </div>
+
+                        <div class="assistant-heading-badges">
+                            <span class="assistant-pill">
+                                <span class="assistant-pill-dot"></span>
+                                Page Citations
+                            </span>
+                            <span class="assistant-pill subtle">
+                                Hybrid RAG
+                            </span>
+                        </div>
+                    </div>
 
                 </div>
 
 
                 <section class="chat-section">
 
-                    <div class="chat-layout">
+                    <div class="chat-layout assistant-shell">
 
-                        <!-- CHAT HISTORY -->
+                        <!-- CONVERSATION SIDEBAR -->
 
-                        <aside class="chat-sidebar">
+                        <aside class="chat-sidebar assistant-sidebar">
 
-    <button type="button" class="new-chat-button" id="newChatBtn">
-        + New Conversation
-    </button>
+                            <button type="button" class="primary-button new-chat-button" id="newChatBtn">
+                                + New Conversation
+                            </button>
 
-    <button
-        type="button"
-        id="clearConversationsBtn"
-        class="clear-conversations-button"
-    >
-        Clear All Chats
-    </button>
-
-    <h3 class="chat-history-heading">Recent Conversations</h3>
+                            <div class="assistant-history-header">
+                                <h3 class="chat-history-heading">Recent Chats</h3>
+                                <button
+                                    type="button"
+                                    id="clearConversationsBtn"
+                                    class="clear-conversations-button"
+                                    title="Delete all conversations"
+                                >
+                                    Clear All
+                                </button>
+                            </div>
 
                             <div id="chatConversationList"
                                  class="chat-conversation-list">
@@ -713,63 +878,110 @@
 
                         <!-- CHAT AREA -->
 
-                       <div class="chat-main">
+                        <div class="chat-main assistant-main">
 
-    <!-- CHAT DOCUMENT SELECTOR -->
-    <div class="chat-document-selector">
-        <label for="chatDocumentSelect">Knowledge Source</label>
+                            <!-- TOP KNOWLEDGE SOURCE BAR -->
+                            <div class="chat-document-selector assistant-topbar">
 
-        <select id="chatDocumentSelect" required>
-            <option value="">Loading your documents...</option>
-        </select>
+                                <div class="assistant-source-group">
+                                    <span class="assistant-source-icon" aria-hidden="true">▤</span>
+                                    <div class="assistant-source-field">
+                                        <label for="chatDocumentSelect">Knowledge Source</label>
+                                        <select id="chatDocumentSelect" required>
+                                            <option value="">Loading your documents...</option>
+                                        </select>
+                                    </div>
+                                </div>
 
-        <p>Select which uploaded document the AI should use.</p>
-    </div>
+                                <div class="assistant-source-status" id="chatSourceStatus">
+                                    <span class="assistant-status-dot"></span>
+                                    <span id="chatSourceStatusText">Select a document</span>
+                                </div>
 
-    <div id="chatMessages" class="chat-messages">
+                            </div>
 
-        <div id="chatEmptyState" class="chat-empty-state">
+                            <!-- MESSAGE STREAM -->
+                            <div id="chatMessages" class="chat-messages assistant-messages">
 
-            <div class="chat-welcome-icon">◈</div>
+                                <div id="chatEmptyState" class="chat-empty-state assistant-empty-state">
 
-            <h2>Welcome to DocuMind AI Assistant</h2>
+                                    <div class="chat-welcome-icon assistant-welcome-icon">◈</div>
 
-            <p>
-                Ask questions about your uploaded documents
-                and explore your knowledge base.
-            </p>
+                                    <h2>Ask anything about your document</h2>
 
-        </div>
+                                    <p>
+                                        Choose a knowledge source above, then ask a question or pick a quick starter below.
+                                    </p>
 
-    </div>
+                                    <div class="assistant-prompt-grid">
+                                        <button type="button" class="assistant-prompt-chip" data-prompt="Summarize the main purpose and key points of this document with page numbers.">
+                                            <span class="prompt-chip-icon">✧</span>
+                                            <span>
+                                                <strong>Summarize key points</strong>
+                                                <small>Overview with page references</small>
+                                            </span>
+                                        </button>
+                                        <button type="button" class="assistant-prompt-chip" data-prompt="What are the main technologies, tools, or methods discussed in this document?">
+                                            <span class="prompt-chip-icon">⚙</span>
+                                            <span>
+                                                <strong>Methods &amp; technologies</strong>
+                                                <small>Extract tools, stack, or workflow</small>
+                                            </span>
+                                        </button>
+                                        <button type="button" class="assistant-prompt-chip" data-prompt="What limitations, challenges, or future scope are mentioned in this document?">
+                                            <span class="prompt-chip-icon">⌕</span>
+                                            <span>
+                                                <strong>Limitations &amp; next steps</strong>
+                                                <small>Find risks, gaps, and future work</small>
+                                            </span>
+                                        </button>
+                                        <button type="button" class="assistant-prompt-chip" data-prompt="Explain the core concepts in this document in simple, easy-to-understand language.">
+                                            <span class="prompt-chip-icon">▤</span>
+                                            <span>
+                                                <strong>Explain simply</strong>
+                                                <small>Plain-English walkthrough</small>
+                                            </span>
+                                        </button>
+                                    </div>
 
-                            <form id="chatForm" class="chat-composer">
+                                </div>
 
-                                <textarea
-                                    id="chatQuestionInput"
-                                    placeholder="Ask something about your documents..."
-                                    rows="2"
-                                    required
-                                ></textarea>
+                            </div>
 
-                                <button
-                                    type="submit"
-                                    id="sendChatBtn"
-                                    class="primary-button"
-                                >
-                                    Send ↑
-                                </button>
+                            <!-- COMPOSER FOOTER -->
+                            <div class="assistant-composer-area">
 
-                            </form>
+                                <p id="chatMessageStatus"
+                                   class="upload-message assistant-status-msg"
+                                   aria-live="polite"></p>
 
-                            <p id="chatMessageStatus"
-                               class="upload-message"
-                               aria-live="polite"></p>
+                                <form id="chatForm" class="chat-composer assistant-composer">
 
-                            <p class="chat-disclaimer">
-                                AI-generated responses may contain errors.
-                                Verify important information against your source documents.
-                            </p>
+                                    <textarea
+                                        id="chatQuestionInput"
+                                        placeholder="Ask a question about your selected document..."
+                                        rows="1"
+                                        required
+                                    ></textarea>
+
+                                    <button
+                                        type="submit"
+                                        id="sendChatBtn"
+                                        class="primary-button assistant-send-btn"
+                                    >
+                                        Send ↑
+                                    </button>
+
+                                </form>
+
+                                <div class="assistant-composer-meta">
+                                    <span>Enter to send · Shift + Enter for new line</span>
+                                    <span class="chat-disclaimer">
+                                        Verify important facts against your source pages.
+                                    </span>
+                                </div>
+
+                            </div>
 
                         </div>
 
